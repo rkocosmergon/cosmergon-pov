@@ -48,6 +48,8 @@
 #include "pov_control.h"
 #include "pov_sky.h"
 
+extern int numflats;        // r_data.c: the picture number numflats is the hole
+
 // ---------------------------------------------------------------------------------------
 // Measures. Must equal tools/pov_measures.py (tests/test_control.py compares them).
 // ---------------------------------------------------------------------------------------
@@ -67,7 +69,8 @@
 
 // The rim ring (COSMERGON.md, "The field's rim"): K_RING is a plain stretch, K_ALCOVE a bunk, K_SHAFT_LO and K_SHAFT_HI the
 // two cells of a shaft portal (the one with the lower world coordinate along the wall, and the other).
-enum { K_EMPTY = 0, K_CELL, K_WALL, K_TOWER, K_OWN, K_RING, K_ALCOVE, K_SHAFT_LO, K_SHAFT_HI, K_COUNT };
+// K_HOLE: a floor of no thickness at the height of the empty cell; the levels below show through it ("Holes and the levels below").
+enum { K_EMPTY = 0, K_CELL, K_WALL, K_TOWER, K_OWN, K_RING, K_ALCOVE, K_SHAFT_LO, K_SHAFT_HI, K_HOLE, K_COUNT };
 
 // Look of each kind. `lower` is the lower wall texture seen on the four edges of a cell of this
 // kind, `flat` its floor (top face). All names exist in freedoom1.wad (tests check this).
@@ -95,6 +98,8 @@ static const struct
     { "alcove",   "A-BRICK1", "FLAT10", POV_H_EMPTY, "PWX", "PWY", POV_CEIL_ALCOVE },
     { "shaftlo",  "A-BRICK1", "FLAT10", POV_H_EMPTY, "PWX", "PWY", POV_CEIL_SHAFT },
     { "shafthi",  "A-BRICK1", "FLAT10", POV_H_EMPTY, "PWX", "PWY", POV_CEIL_SHAFT },
+    // the hole: the walls of the empty cell; its floor is no flat (variants: hole_variants), the renderer fills it (r_plane.c)
+    { "hole",     "STARTAN3", "FLOOR4_8", POV_H_EMPTY, "PEX", "PEY", POV_CEIL_SKY },
 };
 
 // Things: the sprite and frame of each kind, and how high its origin floats above the floor of its cell
@@ -218,6 +223,20 @@ typedef struct
 } pov_thing_t;
 
 static pov_thing_t s_things[POVC_MAX_THINGS];
+
+// The levels below the viewer's (lines `below <k> ...`, k = 1 directly below). Index 0 is not used. A level is `known` once a
+// line other than `clear` was accepted for it; the passes of "Holes and the levels below" draw known levels only.
+typedef struct
+{
+    unsigned char used;
+    unsigned char kind;                 // index in s_thing_kind
+    fixed_t       x, y;
+    angle_t       angle;
+} below_thing_t;
+
+static unsigned char s_below_kind[POVC_BELOW_MAX + 1][POVC_CELLS];
+static below_thing_t s_below_thing[POVC_BELOW_MAX + 1][POVC_MAX_THINGS];
+static unsigned char s_below_known[POVC_BELOW_MAX + 1];
 
 // ---------------------------------------------------------------------------------------
 // Mode switches
@@ -546,9 +565,9 @@ static void rise_finish(int cell)
     s_floor[cell] = s_rise_to[cell];
     sector_apply(cell);
     moving_remove(cell);
-    if (s_kind_of[cell] == K_EMPTY)
+    if (s_kind_of[cell] == K_EMPTY || s_kind_of[cell] == K_HOLE)
     {
-        set_look(cell, K_EMPTY);
+        set_look(cell, s_kind_of[cell]);
     }
     s_dirty = 1;
 }
@@ -642,7 +661,7 @@ static void settle(int cell, int immediate)
         s_moving_at[cell] = (short)s_moving_n;
         s_moving[s_moving_n++] = (short)cell;
     }
-    if (kind != K_EMPTY)
+    if (kind != K_EMPTY && kind != K_HOLE)
     {
         set_look(cell, kind);
     }
@@ -1025,13 +1044,14 @@ static void commit(void)
 // ---------------------------------------------------------------------------------------
 // Parser: one line -> one validated command. Nothing is applied before the whole line is valid.
 // ---------------------------------------------------------------------------------------
-typedef enum { OP_CELL, OP_ROW, OP_THING, OP_GONE, OP_CAM, OP_LIGHT, OP_NEXT, OP_SIZE, OP_ORIGIN, OP_DAYTIME, OP_CLOUDS, OP_WORLD, OP_CUBE, OP_NOCUBE, OP_SHAFT, OP_QUIT } op_t;
+typedef enum { OP_CELL, OP_ROW, OP_THING, OP_GONE, OP_CAM, OP_LIGHT, OP_NEXT, OP_SIZE, OP_ORIGIN, OP_DAYTIME, OP_CLOUDS, OP_WORLD, OP_CUBE, OP_NOCUBE, OP_SHAFT, OP_BELOW_ROW, OP_BELOW_CELL, OP_BELOW_THING, OP_BELOW_GONE, OP_BELOW_CLEAR, OP_QUIT } op_t;
 
 typedef struct
 {
     op_t   op;
     int    a, b;                       // cell x/y, row y, id, light, next n
     int    kind;
+    int    lvl;                        // below: the level, 1..POVC_BELOW_MAX
     int    w[4];                       // world: cube x, y, z, level; cube: x, y, z, dim
     double x, y, angle;
     unsigned char row[POVC_GRID];
@@ -1156,6 +1176,7 @@ static int kind_from_char(char c)
     case 'K': return K_ALCOVE;
     case 'P': return K_SHAFT_LO;
     case 'Q': return K_SHAFT_HI;
+    case 'H': return K_HOLE;
     default: return -1;
     }
 }
@@ -1213,6 +1234,123 @@ static const char *parse_cube(char **tok, int ntok, command_t *c)
 }
 
 // Returns NULL when the line is a valid command (stored in *c) or the reason it is not.
+static int kind_from_name(const char *name)
+{
+    int k;
+
+    for (k = 0; k < K_COUNT; k++)
+    {
+        if (strcmp(name, s_kind[k].name) == 0)
+        {
+            return k;
+        }
+    }
+    return -1;
+}
+
+// `below <k> row <y> <48 characters>`, `below <k> cell <x> <y> <kind>`, `below <k> thing <id> <kind> <x> <y> <angle>`,
+// `below <k> gone <id>`, `below <k> clear` (COSMERGON.md, "Holes and the levels below"); tok[0] is "below".
+static const char *parse_below(char **tok, int ntok, command_t *c)
+{
+    const char *err;
+    int i;
+
+    if (ntok < 3)
+    {
+        return "below needs <k> and a line";
+    }
+    if (!parse_int(tok[1], 1, POVC_BELOW_MAX, &c->lvl))
+    {
+        return "the level of below must be an integer 1..16";
+    }
+    if (strcmp(tok[2], "clear") == 0)
+    {
+        c->op = OP_BELOW_CLEAR;
+        return ntok == 3 ? NULL : "below clear takes no more";
+    }
+    if (strcmp(tok[2], "row") == 0)
+    {
+        if (ntok != 5)
+        {
+            return "below row needs <k> <y> <48 characters>";
+        }
+        c->op = OP_BELOW_ROW;
+        if ((err = parse_cell_coord(tok[3], &c->a)) != NULL)
+        {
+            return err;
+        }
+        if (strlen(tok[4]) != POVC_GRID)
+        {
+            return "row needs exactly 48 characters";
+        }
+        for (i = 0; i < POVC_GRID; i++)
+        {
+            int k = kind_from_char(tok[4][i]);
+
+            if (k < 0)
+            {
+                return "bad character in row (use . # = T O R K P Q H)";
+            }
+            c->row[i] = (unsigned char)k;
+        }
+        return NULL;
+    }
+    if (strcmp(tok[2], "cell") == 0)
+    {
+        if (ntok != 6)
+        {
+            return "below cell needs <k> <x> <y> <kind>";
+        }
+        c->op = OP_BELOW_CELL;
+        if ((err = parse_cell_coord(tok[3], &c->a)) != NULL || (err = parse_cell_coord(tok[4], &c->b)) != NULL)
+        {
+            return err;
+        }
+        c->kind = kind_from_name(tok[5]);
+        return c->kind < 0 ? "unknown kind" : NULL;
+    }
+    if (strcmp(tok[2], "thing") == 0)
+    {
+        if (ntok != 8)
+        {
+            return "below thing needs <k> <id> <kind> <x> <y> <angle>";
+        }
+        c->op = OP_BELOW_THING;
+        if (!parse_int(tok[3], 0, POVC_MAX_THINGS - 1, &c->a))
+        {
+            return "id must be an integer 0..255";
+        }
+        c->kind = -1;
+        for (i = 0; i < THING_KINDS; i++)
+        {
+            if (strcmp(tok[4], s_thing_kind[i].name) == 0)
+            {
+                c->kind = i;
+            }
+        }
+        if (c->kind < 0)
+        {
+            return "unknown kind";
+        }
+        if ((err = parse_pos(tok[5], &c->x)) != NULL || (err = parse_pos(tok[6], &c->y)) != NULL
+            || (err = parse_angle(tok[7], &c->angle)) != NULL)
+        {
+            return err;
+        }
+        return NULL;
+    }
+    if (strcmp(tok[2], "gone") == 0)
+    {
+        if (ntok != 4)
+        {
+            return "below gone needs <k> <id>";
+        }
+        c->op = OP_BELOW_GONE;
+        return parse_int(tok[3], 0, POVC_MAX_THINGS - 1, &c->a) ? NULL : "id must be an integer 0..255";
+    }
+    return "below needs row, cell, thing, gone or clear";
+}
+
 static const char *parse_line(const unsigned char *line, size_t len, command_t *c)
 {
     char buf[POVC_MAX_LINE + 1];
@@ -1282,13 +1420,11 @@ static const char *parse_line(const unsigned char *line, size_t len, command_t *
         {
             return err;
         }
-        for (k = 0; k < K_COUNT; k++)
+        k = kind_from_name(tok[3]);
+        if (k >= 0)
         {
-            if (strcmp(tok[3], s_kind[k].name) == 0)
-            {
-                c->kind = k;
-                return NULL;
-            }
+            c->kind = k;
+            return NULL;
         }
         return "unknown kind";
     }
@@ -1313,7 +1449,7 @@ static const char *parse_line(const unsigned char *line, size_t len, command_t *
 
             if (k < 0)
             {
-                return "bad character in row (use . # = T O R K P Q)";
+                return "bad character in row (use . # = T O R K P Q H)";
             }
             c->row[i] = (unsigned char)k;
         }
@@ -1449,6 +1585,10 @@ static const char *parse_line(const unsigned char *line, size_t len, command_t *
             return err;
         }
         return parse_int(tok[3], POV_LIFT_MIN, POV_LIFT_MAX, &c->w[0]) ? NULL : "the height of a shaft floor must be an integer -512..100 (units)";
+    }
+    if (strcmp(tok[0], "below") == 0)
+    {
+        return parse_below(tok, ntok, c);
     }
     if (strcmp(tok[0], "cube") == 0)
     {
@@ -1609,6 +1749,36 @@ static void apply(const command_t *c)
             POV_SkyNoCube(c->a);
             s_dirty = 1;
         }
+        break;
+    case OP_BELOW_ROW:
+        memcpy(&s_below_kind[c->lvl][c->a * POVC_GRID], c->row, POVC_GRID);
+        s_below_known[c->lvl] = 1;
+        s_dirty = 1;
+        break;
+    case OP_BELOW_CELL:
+        s_below_kind[c->lvl][c->b * POVC_GRID + c->a] = (unsigned char)c->kind;
+        s_below_known[c->lvl] = 1;
+        s_dirty = 1;
+        break;
+    case OP_BELOW_THING:
+        s_below_thing[c->lvl][c->a].used = 1;
+        s_below_thing[c->lvl][c->a].kind = (unsigned char)c->kind;
+        s_below_thing[c->lvl][c->a].x = to_fixed_world(c->x);
+        s_below_thing[c->lvl][c->a].y = to_fixed_world(c->y);
+        s_below_thing[c->lvl][c->a].angle = to_bam(c->angle);
+        s_below_known[c->lvl] = 1;
+        s_dirty = 1;
+        break;
+    case OP_BELOW_GONE:
+        s_below_thing[c->lvl][c->a].used = 0;
+        s_below_known[c->lvl] = 1;
+        s_dirty = 1;
+        break;
+    case OP_BELOW_CLEAR:
+        memset(s_below_kind[c->lvl], K_EMPTY, POVC_CELLS);
+        memset(s_below_thing[c->lvl], 0, sizeof(s_below_thing[c->lvl]));
+        s_below_known[c->lvl] = 0;
+        s_dirty = 1;
         break;
     case OP_QUIT:
         s_quit = 1;
@@ -1928,6 +2098,23 @@ static void ring_variants(void)
         {
             s_texnum[kinds[k]][s][0] = name_tex(q);
             s_texnum[kinds[k]][s][1] = name_tex(q + 8);
+        }
+    }
+}
+
+// The hole has the wall textures of the empty cell, and no flat: its floor is the picture number numflats, which the renderer
+// fills with a solid colour and marks (r_plane.c R_MapPlane).
+static void hole_variants(void)
+{
+    int s, e;
+
+    for (s = 0; s < POV_SLOTS; s++)
+    {
+        s_texnum[K_HOLE][s][0] = s_texnum[K_EMPTY][s][0];
+        s_texnum[K_HOLE][s][1] = s_texnum[K_EMPTY][s][1];
+        for (e = 0; e < 4; e++)
+        {
+            s_flatnum[K_HOLE][s][e] = (short)numflats;
         }
     }
 }
@@ -2298,6 +2485,7 @@ static void init_world(void)
     theme_init();
     ink_init();
     variants_init();
+    hole_variants();
     fog_init();
     POV_SkyLoad();
     // Whatever pattern the map was generated with: start with everything empty.
@@ -2345,6 +2533,224 @@ static void init_world(void)
 
 void R_ExecuteSetViewSize(void);
 
+// ---------------------------------------------------------------------------------------
+// Holes and the levels below (COSMERGON.md). The viewer's level is drawn as always; the floor of a hole is a solid fill that
+// the renderer marks (pov_hole_mask). For k = 1, 2, ... the same 48 x 48 sectors take the kinds of level k, lowered by k storeys,
+// the picture is drawn again from the same eye, and only the points still marked are taken from it. Everything the passes
+// change is saved before and put back exactly after.
+// ---------------------------------------------------------------------------------------
+static unsigned char s_mask[POV_MAX_W * POV_MAX_H];         // the points still to be filled
+static unsigned char s_mask_new[POV_MAX_W * POV_MAX_H];     // the hole points of the level that is drawn now
+static unsigned char s_front[POV_MAX_W * POV_MAX_H];        // the picture put together so far
+static unsigned short s_front_id[POV_MAX_W * POV_MAX_H];    // its id buffer (outline), k << 8 added to the ids of level k
+
+static struct
+{
+    fixed_t floor, ceiling;
+    short   floorpic, ceilingpic;
+} s_sector_save[POVC_CELLS];
+static short s_side_save[POVC_CELLS][4][2];                 // bottom and top texture of the sidedef facing each way
+static mobj_t *s_head_save[POVC_CELLS];                     // the thing list of each sector
+static mobj_t s_below_mo[POVC_MAX_THINGS];
+static unsigned char s_below_linked[POVC_MAX_THINGS];
+
+static int mask_any(const unsigned char *m, size_t n)
+{
+    size_t i = 0;
+
+    for (; i + 8 <= n; i += 8)
+    {
+        uint64_t v;
+
+        memcpy(&v, m + i, 8);
+        if (v != 0)
+        {
+            return 1;
+        }
+    }
+    for (; i < n; i++)
+    {
+        if (m[i])
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void below_save(void)
+{
+    int c, d;
+
+    for (c = 0; c < POVC_CELLS; c++)
+    {
+        s_sector_save[c].floor = sectors[c].floorheight;
+        s_sector_save[c].ceiling = sectors[c].ceilingheight;
+        s_sector_save[c].floorpic = sectors[c].floorpic;
+        s_sector_save[c].ceilingpic = sectors[c].ceilingpic;
+        s_head_save[c] = sectors[c].thinglist;
+        for (d = 0; d < 4; d++)
+        {
+            if (s_facing[c][d] >= 0)
+            {
+                s_side_save[c][d][0] = sides[s_facing[c][d]].bottomtexture;
+                s_side_save[c][d][1] = sides[s_facing[c][d]].toptexture;
+            }
+        }
+    }
+}
+
+static void below_restore(void)
+{
+    int c, d;
+
+    for (c = 0; c < POVC_CELLS; c++)
+    {
+        sectors[c].floorheight = s_sector_save[c].floor;
+        sectors[c].ceilingheight = s_sector_save[c].ceiling;
+        sectors[c].floorpic = s_sector_save[c].floorpic;
+        sectors[c].ceilingpic = s_sector_save[c].ceilingpic;
+        sectors[c].thinglist = s_head_save[c];
+        for (d = 0; d < 4; d++)
+        {
+            if (s_facing[c][d] >= 0)
+            {
+                sides[s_facing[c][d]].bottomtexture = s_side_save[c][d][0];
+                sides[s_facing[c][d]].toptexture = s_side_save[c][d][1];
+            }
+        }
+    }
+}
+
+// The sectors and sidedefs take level k: the same choice of looks as set_look, with k in the salt so that the levels differ;
+// heights lowered by k storeys; a recess kind looks like the rim (a level has no shafts); the ceiling is the dark fill, high.
+static void below_level_set(int k)
+{
+    const fixed_t drop = (fixed_t)k * POV_CELL_SIZE * FRACUNIT;
+    const unsigned salt = (unsigned)k * 128;
+    int cell, d, id;
+
+    for (cell = 0; cell < POVC_CELLS; cell++)
+    {
+        const int wx = s_origin_x + cell % POVC_GRID;
+        const int wy = s_origin_y + cell / POVC_GRID;
+        int kind = s_below_kind[k][cell];
+        sector_t *sector = &sectors[cell];
+
+        if (is_recess(kind))
+        {
+            kind = K_RING;
+        }
+        sector->floorheight = (fixed_t)s_kind[kind].height * FRACUNIT - drop;
+        sector->ceilingheight = POV_CEIL_SKY * FRACUNIT;
+        sector->ceilingpic = (short)numflats;
+        sector->floorpic = s_flatnum[kind][cell_hash(wx, wy, (unsigned)kind * 8 + 7 + salt) >> 8 & (POV_SLOTS - 1)]
+                                    [kind == K_EMPTY ? ground_edges(wx, wy) : 0];
+        for (d = 0; d < 4; d++)
+        {
+            const int other = neighbour(cell, d);
+
+            if (other >= 0)
+            {
+                const unsigned slot = cell_hash(wx, wy, (unsigned)kind * 8 + (unsigned)d + salt) >> 8 & (POV_SLOTS - 1);
+                const short tex = s_texnum[kind][slot][d >> 1];
+
+                sides[s_facing[other][opposite(d)]].bottomtexture = tex;
+                sides[s_facing[other][opposite(d)]].toptexture = tex;
+            }
+        }
+        sector->thinglist = NULL;
+    }
+    // the things of level k stand in the sector lists for this pass (the viewer's own stay where they are, out of the lists)
+    for (id = 0; id < POVC_MAX_THINGS; id++)
+    {
+        const below_thing_t *t = &s_below_thing[k][id];
+        mobj_t *mo = &s_below_mo[id];
+
+        s_below_linked[id] = t->used;
+        if (!t->used)
+        {
+            continue;
+        }
+        memset(mo, 0, sizeof(*mo));
+        mo->x = t->x;
+        mo->y = t->y;
+        mo->angle = t->angle;
+        mo->sprite = s_thing_kind[t->kind].sprite;
+        mo->frame = s_thing_kind[t->kind].frame;
+        mo->flags = MF_NOBLOCKMAP;
+        P_SetThingPosition(mo);
+        mo->z = mo->subsector->sector->floorheight + s_thing_kind[t->kind].lift * FRACUNIT;
+    }
+}
+
+static void below_things_unlink(void)
+{
+    int id;
+
+    for (id = 0; id < POVC_MAX_THINGS; id++)
+    {
+        if (s_below_linked[id])
+        {
+            P_UnsetThingPosition(&s_below_mo[id]);
+            s_below_linked[id] = 0;
+        }
+    }
+}
+
+static void below_passes(void)
+{
+    const size_t points = (size_t)pov_view_w * pov_view_h;
+    size_t p;
+    int k;
+
+    if (!mask_any(s_mask, points))
+    {
+        memset(s_mask, 0, points);
+        return;
+    }
+    memcpy(s_front, I_VideoBuffer, points);
+    if (pov_idbuf != NULL)
+    {
+        memcpy(s_front_id, pov_idbuf, points * sizeof(*pov_idbuf));
+    }
+    below_save();
+    for (k = 1; k <= POVC_BELOW_MAX && s_below_known[k] && mask_any(s_mask, points); k++)
+    {
+        below_level_set(k);
+        memset(s_mask_new, 0, points);
+        pov_hole_mask = s_mask_new;
+        pov_hole_hits = 0;
+        if (s_outline_on)
+        {
+            memset(pov_idbuf, 0, points * sizeof(*pov_idbuf));
+            memset(I_VideoBuffer, s_outline_index, points);
+        }
+        R_RenderPlayerView(&players[consoleplayer]);
+        below_things_unlink();
+        for (p = 0; p < points; p++)
+        {
+            if (s_mask[p])
+            {
+                s_front[p] = I_VideoBuffer[p];
+                if (pov_idbuf != NULL)
+                {
+                    s_front_id[p] = pov_idbuf[p] ? (unsigned short)(pov_idbuf[p] + (k << 8)) : 0;
+                }
+                s_mask[p] = s_mask_new[p];
+            }
+        }
+    }
+    below_restore();
+    memcpy(I_VideoBuffer, s_front, points);
+    if (pov_idbuf != NULL)
+    {
+        memcpy(pov_idbuf, s_front_id, points * sizeof(*pov_idbuf));
+    }
+    memset(s_mask, 0, points);
+    memset(s_mask_new, 0, points);
+}
+
 static unsigned long s_drawn_step = 0;   // the clock at the last frame
 
 static void render_frame(void)
@@ -2389,7 +2795,15 @@ static void render_frame(void)
         // show the previous picture. Start from the outline colour: such a pixel becomes line.
         memset(I_VideoBuffer, s_outline_index, points);
     }
+    pov_hole_mask = s_mask;
+    pov_hole_hits = 0;
+    pov_hole_fill = (unsigned char)POV_DarkestIndex();
     R_RenderPlayerView(&players[consoleplayer]);
+    if (pov_hole_hits > 0)
+    {
+        below_passes();
+    }
+    pov_hole_hits = 0;
     if (s_ink_on)
     {
         ink_pass();

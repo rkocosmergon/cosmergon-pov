@@ -113,6 +113,12 @@ int			dccount;
 unsigned short *pov_idbuf = NULL;
 unsigned short pov_wall_id = 0;
 
+// cosmergon-pov: holes in the floor (r_draw.h)
+unsigned char *pov_hole_mask = NULL;
+int pov_hole_hits = 0;
+int pov_hole_plane = 0;
+unsigned char pov_hole_fill = 0;
+
 // cosmergon-pov: the column drawer takes the row mask of the texture (127: textures 128 high, as
 // upstream; 255: themed wall textures 256 high at two texels a unit, pov_control.c theme_init).
 static inline void draw_column (const int mask)

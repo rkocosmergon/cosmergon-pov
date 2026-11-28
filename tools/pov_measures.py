@@ -47,6 +47,9 @@ EYE_HEIGHT = 41  # Doom's default view height above the floor
 
 LIGHT = 200
 
+# Levels below the viewer's that `below <k>` can show (doomgeneric/pov_control.h POVC_BELOW_MAX; tests/test_below.py compares both).
+BELOW_MAX = 16
+
 # Texture and flat names (all present in freedoom1.wad, checked by tests).
 TEX_LOWER = "STARTAN3"  # 128 x 128, used on the lower part of every cell edge
 TEX_BORDER = "STONE3"  # 128 x 128, outer wall

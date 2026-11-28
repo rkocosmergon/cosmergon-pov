@@ -6,3 +6,5 @@ world
 kinds
 ring
 shaft
+hole
+below

@@ -386,6 +386,15 @@ void R_DrawMaskedColumn (column_t* column)
 	    // Drawn by either R_DrawColumn
 	    //  or (SHADOW) R_DrawFuzzColumn.
 	    colfunc ();	
+	    // cosmergon-pov: a sprite point covers a hole point (pov_control.c, "Holes and the levels below")
+	    if (pov_hole_mask != NULL && pov_hole_hits > 0)
+	    {
+		extern int columnofs[];
+		int row;
+
+		for (row = dc_yl; row <= dc_yh; row++)
+		    pov_hole_mask[row * pov_stride + columnofs[dc_x]] = 0;
+	    }
 	}
 	column = (column_t *)(  (byte *)column + column->length + 4);
     }

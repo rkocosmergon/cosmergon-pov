@@ -87,11 +87,11 @@ def engine_env(out, live=False, every=1):
 
 # Upstream behaviour that every frame shows, independent of the input (reported in COSMERGON.md):
 #  - left shift of negative values (benign with gcc, formally undefined), many places
-#  - r_draw.c:653-656 and 840-843 (R_DrawSpan, R_DrawSpanLow): span position shift wraps on purpose
-#  - r_plane.c:464-474 reads top[-1] / top[1280]: the pad entries around visplane_t.top/bottom (r_defs.h;
+#  - r_draw.c:659-662 and 846-849 (R_DrawSpan, R_DrawSpanLow): span position shift wraps on purpose
+#  - r_plane.c:492-502 reads top[-1] / top[1280]: the pad entries around visplane_t.top/bottom (r_defs.h;
 #    upstream: top[320] of type byte)
-UPSTREAM_UBSAN = re.compile(r"left shift of negative value|^r_draw\.c:(65[3-6]|84[0-3]):\d+: runtime error: left shift"
-                            r"|^r_plane\.c:4(6[4-9]|7[0-4]):\d+: runtime error: index -?\d+ out of bounds for type "
+UPSTREAM_UBSAN = re.compile(r"left shift of negative value|^r_draw\.c:(659|66[0-2]|84[6-9]):\d+: runtime error: left shift"
+                            r"|^r_plane\.c:(49[2-9]|50[0-2]):\d+: runtime error: index -?\d+ out of bounds for type "
                             r"'(byte \[320\]|short unsigned int \[1280\])'")
 
 
@@ -187,7 +187,7 @@ class MeasuresAndAssets(unittest.TestCase):
         text = read_text(os.path.join(ROOT, "doomgeneric", "pov_control.c"))
         table = re.search(r"s_kind\[K_COUNT\] = \{(.*?)\n\};", text, re.S).group(1)
         rows = re.findall(r'\{ "(\w+)",\s+"([^"]+)",\s+"([^"]+)"', table)
-        self.assertEqual([r[0] for r in rows], ["empty", "cell", "wall", "tower", "own", "ring", "alcove", "shaftlo", "shafthi"])
+        self.assertEqual([r[0] for r in rows], ["empty", "cell", "wall", "tower", "own", "ring", "alcove", "shaftlo", "shafthi", "hole"])
         with open(IWAD, "rb") as handle:
             data = handle.read()
         count, off = struct.unpack("<ii", data[4:12])
@@ -220,8 +220,10 @@ class MeasuresAndAssets(unittest.TestCase):
         # rim ring wear the wall's look without a theme that draws them
         self.assertEqual(len({r[1] for r in rows[:5]}), 5)
         self.assertEqual(len({r[2] for r in rows[:5]}), 5)
-        for row in rows[5:]:
+        for row in rows[5:9]:
             self.assertEqual(row[1:], rows[2][1:], row[0])
+        # the hole has the walls of the empty cell; its floor is no flat (the renderer fills it), the name is a stand-in
+        self.assertEqual(rows[9][1], rows[0][1])
 
     def test_flat_map_is_all_empty_and_start_in_the_middle(self):
         lumps = dict(make_map.build_map("flat"))
@@ -490,6 +492,12 @@ class BadInput(unittest.TestCase):
             "quit now", "light 256", "light -1",
             "origin", "origin 1", "origin 1 2 3", "origin 1.5 2", "origin 2 1.5", "origin 1000001 0", "origin 0 -1000001",
             "origin nan 0", "origin 1e3 0", "origin a b", "ORIGIN 0 0", "origin 0x1 0", "origin 99999999999 0", "origin - 0",
+            # the levels below and the hole (more in tests/test_below.py)
+            "below 0 clear", "below 17 clear", "below -1 clear", "below x clear", "below 1", "below", "below 1 clear now",
+            "below 1 row 0 " + "." * 47, "below 1 row 0 " + "." * 49, "below 1 row 0 " + "?" * 48, "below 1 row 48 " + "." * 48,
+            "below 1 cell 48 0 hole", "below 1 cell 0 0 tree", "below 1 cell 0 0", "below 1 thing 256 loot 1 1 0",
+            "below 1 thing 1 dragon 1 1 0", "below 1 thing 1 loot 1 1", "below 1 thing 1 loot 1 1 nan", "below 1 gone 256",
+            "below 1 gone", "below 17 gone 1", "below 0 thing 1 loot 1 1 0", "BELOW 1 clear", "cell 1 1 HOLE", "row 0 " + "." * 47 + "h",
             " ".join(["cell"] * 200),            # too many fields
         ]
         lines += garbage_lines(10000)
@@ -660,7 +668,8 @@ class LongRandomSequence(unittest.TestCase):
     def test_20000_valid_lines(self):
         rng = random.Random(20261120)
         edge = [0, 0.0, 1e-9, 0.5, 23.99999, 47.5, 47.9999999, 47]
-        kinds = ["empty", "cell", "wall", "tower"]
+        kinds = ["empty", "cell", "wall", "tower", "hole"]
+        below_kinds = kinds + ["own", "ring", "alcove", "shaftlo", "shafthi"]
 
         def pos():
             return rng.choice(edge) if rng.random() < 0.3 else rng.uniform(0, 47.9999999)
@@ -672,14 +681,30 @@ class LongRandomSequence(unittest.TestCase):
             if r < 0.30:
                 lines.append("cell %d %d %s" % (rng.randrange(N), rng.randrange(N), rng.choice(kinds)))
             elif r < 0.36:
-                lines.append("row %d %s" % (rng.randrange(N), "".join(rng.choice(".#=T") for _ in range(N))))
+                lines.append("row %d %s" % (rng.randrange(N), "".join(rng.choice(".#=TH") for _ in range(N))))
             elif r < 0.55:
                 lines.append("thing %d %s %r %r %r" % (rng.randrange(256), rng.choice(["marauder", "loot"]), pos(), pos(),
                                                        rng.choice([0, 90, -45, 359.999, 720, rng.uniform(-1e5, 1e5)])))
             elif r < 0.65:
                 lines.append("gone %d" % rng.randrange(256))
-            elif r < 0.85:
+            elif r < 0.78:
                 lines.append("cam %r %r %r" % (pos(), pos(), rng.uniform(-720, 720)))
+            elif r < 0.85:
+                k = rng.randint(1, 16)
+                q = rng.random()
+                if q < 0.35:
+                    lines.append("below %d cell %d %d %s" % (k, rng.randrange(N), rng.randrange(N), rng.choice(below_kinds)))
+                elif q < 0.5:
+                    lines.append("below %d row %d %s" % (k, rng.randrange(N), "".join(rng.choice(".#=TH") for _ in range(N))))
+                elif q < 0.58:
+                    lines.append("below %d row %d %s" % (k, rng.randrange(N), "H" * N))
+                elif q < 0.8:
+                    lines.append("below %d thing %d %s %r %r %r" % (k, rng.randrange(256), rng.choice(
+                        ["marauder", "loot", "monster", "bird", "corpse"]), pos(), pos(), rng.uniform(-1e5, 1e5)))
+                elif q < 0.9:
+                    lines.append("below %d gone %d" % (k, rng.randrange(256)))
+                else:
+                    lines.append("below %d clear" % k)
             elif r < 0.88:
                 lines.append("light %d" % rng.randrange(256))
             elif r < 0.89:

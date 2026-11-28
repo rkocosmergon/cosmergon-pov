@@ -30,6 +30,12 @@ extern int		dc_x;
 // cosmergon-pov: outline pass (r_draw.c)
 extern unsigned short *pov_idbuf;
 extern unsigned short pov_wall_id;
+// cosmergon-pov: holes in the floor (pov_control.c, COSMERGON.md "Holes and the levels below"). The floor plane with the
+// picture number `numflats` is a hole: R_MapPlane fills it with pov_hole_fill and marks it in pov_hole_mask (NULL: no mark).
+extern unsigned char *pov_hole_mask;
+extern int pov_hole_hits;            // points marked since the counter was cleared
+extern int pov_hole_plane;           // 1 while the spans of a hole plane are made
+extern unsigned char pov_hole_fill;  // the palette index a hole is filled with
 extern int		dc_yl;
 extern int		dc_yh;
 extern fixed_t		dc_iscale;

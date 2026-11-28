@@ -105,6 +105,9 @@ class Capabilities(unittest.TestCase):
         "world": "world 0 0 0 0 128\ncube 1 1 0 0 128\nnocube 1\n",
         "ring": "cell 3 3 ring\ncell 4 3 alcove\ncell 5 3 shaftlo\ncell 6 3 shafthi\nrow 4 RKPQ" + "." * 44 + "\n",
         "shaft": "cell 9 3 shaftlo\ncell 10 3 shafthi\nshaft 9 3 -64\nshaft 10 3 100\nshaft 9 3 0\n",
+        "hole": "cell 3 3 hole\nrow 4 H" + "." * 47 + "\n",
+        "below": ("below 1 row 3 H" + "." * 47 + "\nbelow 1 cell 3 4 hole\nbelow 16 thing 255 monster 5 5 0\nbelow 2 gone 255\n"
+                  "below 16 clear\n"),
         "kinds": "thing 1 monster 5 5 0\nthing 2 bird 6 5 0\nthing 3 corpse 7 5 0\nthing 4 marauder 8 5 0\nthing 5 loot 9 5 0\n",
     }
 

@@ -28,6 +28,7 @@
 #define POVC_CELLS      (POVC_GRID * POVC_GRID)
 #define POVC_MAX_THINGS 256         // ids 0..255
 #define POVC_MAX_LINE   255         // bytes per line, without the newline
+#define POVC_BELOW_MAX  16          // `below <k>`: the levels under the viewer's that can be shown (COSMERGON.md, "Holes and the levels below")
 #define POVC_MAX_NEXT   1000000     // frames per `next`
 #define POVC_MAX_ORIGIN 1000000     // `origin`: world coordinate of cell 0, 0, within +-this
 #define POVC_MAX_CLOUDS 10000000    // `clouds`: seconds on the cloud clock

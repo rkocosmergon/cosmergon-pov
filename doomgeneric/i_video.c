@@ -470,6 +470,26 @@ void I_SetPalette (byte* palette)
 #endif  // CMAP256
 }
 
+// cosmergon-pov: the darkest colour of the palette set last (lowest luminance, the lowest index among equals): what a hole
+// is filled with (pov_control.c, COSMERGON.md "Holes and the levels below").
+int POV_DarkestIndex (void)
+{
+    int i, best = 0;
+    long best_l = 1L << 30;
+
+    for (i = 0; i < 256; ++i)
+    {
+        const long l = 299L * colors[i].r + 587L * colors[i].g + 114L * colors[i].b;
+
+        if (l < best_l)
+        {
+            best_l = l;
+            best = i;
+        }
+    }
+    return best;
+}
+
 // Given an RGB value, find the closest matching palette index.
 
 int I_GetPaletteIndex (int r, int g, int b)

@@ -28,6 +28,7 @@ License: GPL-2.0 (see `LICENSE`, unchanged).
 - `tests/test_rise.py`, `tools/rise_samples.py`, `tools/measure_rise.py`: cells rise out of the ground and sink into it ("Rise and sink").
 - `assets/figures/`, `tools/figures.py`, `tools/make_figures.py`, `tests/test_figures.py`: the game's own figures as sprites of the themes ("Own figures").
 - `tests/test_flight.py`, `tools/bird_samples.py`, `tools/measure_flight.py`: the bird beats its wings and swings while it moves and perches when it stands ("Flying and perching").
+- `tests/test_below.py`, `tools/measure_below.py`: holes in the floor and the levels below them, seen through the holes ("Holes and the levels below").
 - One upstream change: `doomgeneric/i_system.c` skips the zenity error dialog when
   `POV_NO_ERROR_DIALOG` is defined (set in `Makefile.headless`). The message still goes to stderr.
 
@@ -144,8 +145,8 @@ corner; angles in degrees, 0 = east, counter-clockwise.
 
 | Line | Meaning | Limits |
 |---|---|---|
-| `cell <x> <y> <kind>` | kind of one cell: `empty`, `cell`, `wall`, `tower`, `own` (capability `own`), and with the capability `ring` the kinds of the field's rim `ring`, `alcove`, `shaftlo`, `shafthi` ("The field's rim") | x, y integers 0..47 |
-| `row <y> <48 characters>` | a whole row, west to east: `.` empty, `#` cell, `=` wall, `T` tower, `O` own, and with the capability `ring` `R` ring, `K` alcove, `P` shaftlo, `Q` shafthi | exactly 48 characters |
+| `cell <x> <y> <kind>` | kind of one cell: `empty`, `cell`, `wall`, `tower`, `own` (capability `own`), with the capability `ring` the kinds of the field's rim `ring`, `alcove`, `shaftlo`, `shafthi` ("The field's rim"), and with the capability `hole` the kind `hole` ("Holes and the levels below") | x, y integers 0..47 |
+| `row <y> <48 characters>` | a whole row, west to east: `.` empty, `#` cell, `=` wall, `T` tower, `O` own, and with the capability `ring` `R` ring, `K` alcove, `P` shaftlo, `Q` shafthi, and with the capability `hole` `H` hole | exactly 48 characters |
 | `thing <id> <kind> <x> <y> <angle>` | places or moves a thing: `marauder`, `loot`, and with the capability `kinds` `monster`, `bird`, `corpse` ("Thing kinds") | id 0..255; 0 <= x, y < 48; angle within +-1,000,000 |
 | `gone <id>` | removes a thing (unknown id: nothing happens) | id 0..255 |
 | `cam <x> <y> <angle>` | camera; the eye is 41 units above the floor of the cell it stands in | as `thing` |
@@ -157,6 +158,7 @@ corner; angles in degrees, 0 = east, counter-clockwise.
 | `world <cube_x> <cube_y> <cube_z> <level> <dim>`, `cube <id> <cube_x> <cube_y> <cube_z> <dim>`, `nocube <id>` | where the field lies in the world and the neighbour cubes ("The sky") | see there |
 | `origin <x> <y>` | world coordinates of cell 0, 0 of the window (default 0 0); the look of a cell follows its world position (see "Themes"). The cell lines keep using window coordinates | x, y integers within +-1,000,000 |
 | `shaft <x> <y> <h>` | the floor of a shaft, in units; both cells of the shaft; capability `shaft` ("The field's rim") | x, y 0..47, h integer -512..100 |
+| `below <k> row <y> <48 characters>`, `below <k> cell <x> <y> <kind>`, `below <k> thing <id> <kind> <x> <y> <angle>`, `below <k> gone <id>`, `below <k> clear` | the level k storeys under the viewer's: the same lines as for the viewer's level, one level at a time; capability `below` ("Holes and the levels below") | k integer 1..16, the rest as for the line without `below` |
 | `quit` | end | |
 
 A line that is not exactly one of these is rejected as a whole, counted, and changes nothing; the first
@@ -185,7 +187,8 @@ writes every 64th frame.
 ### Upstream changes
 
 `d_main.c` (tick and start), `r_things.c` (no weapon; vissprite overflow is an error; 64-bit compare in
-`R_ProjectSprite`, an overflow of `tz << 2` found by UBSan), `r_things.h` (limit 256). Each is marked
+`R_ProjectSprite`, an overflow of `tz << 2` found by UBSan; a sprite point covers a hole point, `R_DrawMaskedColumn`), `r_things.h` (limit 256),
+and for the holes ("Holes and the levels below") `r_plane.c` (`R_MapPlane`, `R_DrawPlanes`), `r_draw.c`, `r_draw.h`, `i_video.c`, `i_video.h`. Each is marked
 `// cosmergon-pov:`.
 
 ### Tests
@@ -227,6 +230,8 @@ The file `capabilities` next to the program (built by `make -f Makefile.headless
 | `kinds` | the thing kinds `monster`, `bird`, `corpse` |
 | `ring` | the cell kinds `ring`, `alcove`, `shaftlo`, `shafthi`, the row characters `R`, `K`, `P`, `Q` ("The field's rim") |
 | `shaft` | `shaft <x> <y> <height>` ("The field's rim") |
+| `hole` | the cell kind `hole`, the row character `H` ("Holes and the levels below") |
+| `below` | `below <k> row`, `below <k> cell`, `below <k> thing`, `below <k> gone`, `below <k> clear` ("Holes and the levels below") |
 
 **A bridge sends the lines of a word only when the word is in that file** (a missing file: none of them). An older program
 rejects such a line as a whole (counted, harmless), but the picture would lack what the line means. `tests/test_kinds.py` holds
@@ -772,6 +777,102 @@ Travelling costs at most 0.2 ms a picture against jumping (inside the noise); a 
 
 Existing tests: only `tests.test_control.test_cell_changes_the_picture_and_empty_restores_it` runs with `-pov-rise 0` (it asserts the state a cell
 is set to, not the way there; the sinking cell would still be on its way in the next frame). All others are unchanged: their first filling is a snap.
+
+## Holes and the levels below
+
+The world is a cube of stacked square fields. Every level has the grid of the viewer's (48 x 48 cells) and lies one storey, 128 units,
+under the one above. A **hole** is a floor cell of no thickness at the height of the empty cell; through it the viewer sees the level below,
+with its cells, walls and things, and through the holes of that level the one under it, and so on (a comet drills a shaft through many
+levels). The view only displays: nothing walks through a hole.
+
+### Lines
+
+`cell <x> <y> hole` and the row character `H` (capability `hole`). With the capability `below` the levels under the viewer's are sent one at a time,
+k = 1 directly below, k up to 16:
+
+    below <k> row <y> <48 characters>            the same characters as `row`, `H` included
+    below <k> cell <x> <y> <kind>                the same kinds as `cell`
+    below <k> thing <id> <kind> <x> <y> <angle>  the same kinds and ranges as `thing`
+    below <k> gone <id>
+    below <k> clear                              forget the level: all cells empty, no things, and the level is not known
+
+Every invalid line (k outside 1..16 included) is rejected as a whole, counted, and changes nothing (the rules of "Control channel").
+
+- **The limit 16** is a cost limit: every level seen is one more drawing of the picture (measured below, 0.5 to 5 ms), and a ray that goes
+  through 16 holes is 2,048 units, 64 m, under the eye, which crosses the plane of the viewer's floor at less than 2 % of that
+  distance from the eye; the ids of level k are the wall ids plus `k << 8` (outline), 16 << 8 stays under the bit that the outline pass uses
+  (0x8000). A bridge that has more levels sends the 16 nearest.
+- **The ids of the things of a level are their own space**: id 0..255 on every level, independent of the viewer's level and of each other
+  (a `thing 3` and a `below 1 thing 3` are two things). The pool is 16 x 256 things of 16 bytes (the kind and the position).
+- **Known and unknown**: a level that never got a line other than `clear` is *unknown*; so is one that was cleared. `below k clear` and "never sent" are
+  the same. A level that got any other accepted line is *known*, and a known level with nothing but empty cells is bare ground
+  (empty floor), not a hole. The passes go down level by level and stop at the first unknown level.
+- **Kinds on a level below**: every kind of `cell` is accepted. `alcove`, `shaftlo` and `shafthi` look like `ring` there (a level below has no recess
+  and no `shaft` line); `own` and the others look as on the viewer's level. The cells of a level below do not travel (no rise and sink: the picture is
+  put together from the level as it stands), and a thing there does not beat its wings (it shows its first frame, at the height of its kind).
+
+### What a hole looks like
+
+A hole with nothing known below is **a dark flat**: the darkest colour of the palette (lowest luminance, lowest index among equals), one flat tone
+without texture, so that it differs from empty floor at every distance and in every theme (a theme's COLORMAP does not dim with distance, so a
+darker light level would not do). The same fill stands for the ceiling of every level below (the viewer's floor): no sky shows through a hole.
+A hole whose level below is unknown, a hole over a hole whose level below is unknown, and the deepest hole of a stack are all this fill,
+as far as the window's far wall does not show (every level has the outer wall of the window, 128 units lower, so a hole over bare floor shows the
+far wall as the viewer's level does).
+
+### How it is drawn
+
+Several passes over the same map (the same BSP, the same 48 x 48 sectors), masked:
+
+1. The viewer's level is drawn as always, except that the floor plane of a `hole` cell has the picture number `numflats` (no flat lump): `R_MapPlane`
+   fills its spans with the dark fill and sets the same points in a parallel mask (`pov_hole_mask`, one byte a point). A sprite
+   that stands in front of a hole covers its points: `R_DrawMaskedColumn` clears the mask for every column it draws. Planes are drawn before masked
+   sprites, so a thing in front of a hole stays in front of it. A mask of its own and no colour kept free in the palette: a sprite point can have
+   any colour. A frame without a hole costs one integer compare for each plane in `R_DrawPlanes` and a scan of the 256 palette entries; the pictures are byte for byte those of the build before.
+2. For k = 1, 2, ...: while a point is masked and level k is known (`below_passes`, `pov_control.c`), the 48 x 48 sectors take the kinds of level k (floor
+   heights of the kinds *minus k x 128*, which is the eye raised by k storeys without letting the eye pass the ceiling at 512; the sidedefs'
+   textures and the floors' flats chosen by the same rule as for the viewer's level, with k in the salt of the world position hash so that the levels
+   do not look alike; the ceilings high and dark), the things of the level stand in the sector lists, the picture is drawn again from the same eye
+   into the buffer, and **only the masked points** are copied. A point that is a hole of level k stays masked for pass k + 1. Before the first pass
+   everything the passes change is saved, after the last one put back exactly: floor and ceiling heights and pictures of the sectors (the
+   floors of the cells that travel, as they are at that moment), top and bottom textures of the sidedefs, and the head of each sector's
+   thing list (the things of the viewer are not linked and relinked: their order stays). The clock, the travelling cells and the wing beats of the
+   viewer's level are not read or changed by a pass.
+3. Outline and stroke passes run once, on the combined picture: the id buffer of level k carries `k << 8` more than its own ids, so two walls of two levels are
+   two wall planes. The rim of a hole gets its line by itself where the surfaces differ (a flat dark against a floor); inside the fill is one tone, so
+   there is no noise. With a theme the darkest colour is the colour of the outline, so a line on a level below shows as that tone among the floor's.
+
+**Not done:** a pass draws the whole picture; clipping it to the columns and rows that hold masked points was not built (it would need a change in
+every column drawer of the engine; the passes stop when no point is masked). Mid textures of two-sided lines (none exist in the map) do not
+clear the mask. What a ray sees below a hole is what the pixel mask lets through: the ray is not stopped by the side walls of the shaft, which would
+be the thickness of a floor that has none.
+
+### Measured (`python3 tools/measure_below.py`, 200 pictures, 3 runs, this machine, ms a picture without writing it)
+
+The hole is 7 x 6 cells ahead of the camera and covers 17 to 22 % of the picture; the levels between the first hole and the last level are open
+(holes all over), so each level counted is really drawn; each level has a few walls, towers and two things; the camera turns a little.
+
+| size | theme | no hole | 1 level seen | 2 levels | 3 levels |
+|---|---|---|---|---|---|
+| 672 x 324 | none | 0.89 | 1.65 | 2.11 | 2.56 |
+| 672 x 324 | wueste | 4.01 | 5.66 | 6.29 | 6.91 |
+| 1280 x 800 | none | 4.04 | 6.33 | 7.76 | 9.29 |
+| 1280 x 800 | wueste | 16.26 | 20.91 | 23.23 | 25.58 |
+
+A level seen costs 0.5 to 2 ms at 672 x 324 and 1.5 to 5 ms at 1280 x 800; the first pass costs more than the later ones (the buffer is copied
+and the sectors are saved once).
+
+### Tests
+
+    python3 -m unittest tests.test_below
+    make -C doomgeneric -f Makefile.headless SANITIZE=1
+    POV_SANITIZED=1 POV_BIN=$PWD/doomgeneric/cosmergon-pov-headless-sanitize python3 -m unittest tests.test_below tests.test_control
+
+`tests/test_below.py`: no hole means the pictures of the build before the holes (byte for byte; reference `out/old/pov-before-holes` or `POV_OLD_BIN`,
+skipped when absent) and levels below without a hole change nothing; the fill and the known and unknown levels; a thing below shows inside the hole and nowhere
+else; two stacked holes show a thing two levels down, and a floor on level 1 hides it; a wall's top is seen from above; a wall and a thing on the viewer's
+level stay in front of a hole; after removing the holes and clearing the levels the pictures equal a run that never had them (with travelling cells and a
+flier meanwhile); the outline; the invalid lines. `tests/test_control.py` feeds the new lines to its fuzz (valid and invalid), also under the sanitizers.
 
 ## Picture size (package P5)
 

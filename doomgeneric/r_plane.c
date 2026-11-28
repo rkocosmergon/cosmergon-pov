@@ -37,6 +37,8 @@
 
 
 
+extern int		numflats;	// cosmergon-pov: r_data.c
+
 planefunction_t		floorfunc;
 planefunction_t		ceilingfunc;
 
@@ -124,6 +126,22 @@ R_MapPlane
     fixed_t	length;
     unsigned	index;
 	
+    // cosmergon-pov: a hole is a solid fill; its points are marked so that the levels below can be drawn into them
+    if (pov_hole_plane)
+    {
+	extern byte *ylookup[];
+	extern int columnofs[];
+	byte *dest = ylookup[y] + columnofs[x1];
+
+	memset (dest, pov_hole_fill, x2 - x1 + 1);
+	if (pov_hole_mask != NULL)
+	{
+	    memset (pov_hole_mask + (dest - I_VideoBuffer), 1, x2 - x1 + 1);
+	    pov_hole_hits += x2 - x1 + 1;
+	}
+	return;
+    }
+
 #ifdef RANGECHECK
     if (x2 < x1
      || x1 < 0
@@ -449,8 +467,15 @@ void R_DrawPlanes (void)
 	}
 	
 	// regular flat
+	// cosmergon-pov: the picture number numflats is a hole (no flat lump, R_MapPlane fills it)
+	pov_hole_plane = pl->picnum == numflats;
+	if (pov_hole_plane)
+	    lumpnum = -1;
+	else
+	{
         lumpnum = firstflat + flattranslation[pl->picnum];
 	ds_source = W_CacheLumpNum(lumpnum, PU_STATIC);
+	}
 	
 	planeheight = abs(pl->height-viewz);
 	light = (pl->lightlevel >> LIGHTSEGSHIFT)+extralight;
@@ -476,6 +501,8 @@ void R_DrawPlanes (void)
 			pl->bottom[x]);
 	}
 	
+	if (!pov_hole_plane)
         W_ReleaseLumpNum(lumpnum);
+	pov_hole_plane = 0;
     }
 }

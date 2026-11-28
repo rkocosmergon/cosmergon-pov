@@ -395,6 +395,12 @@ typedef struct vissprite_s
     lighttable_t*	colormap;
    
     int			mobjflags;
+
+    // cosmergon-pov (COSMERGON.md, "Walking and fighting"): 0 a sprite; 1 an overlay sprite (the muzzle flash); 2 an overlay
+    // line from (lx0, ly0) to (lx1, ly1) in points of the picture (the trace of a shot). An overlay is not drawn into the
+    // picture but into pov_over and put on the picture after the outline pass.
+    int			overlay;
+    double		lx0, ly0, lx1, ly1;
     
 } vissprite_t;
 

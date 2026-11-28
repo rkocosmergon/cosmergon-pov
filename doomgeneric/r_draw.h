@@ -36,6 +36,13 @@ extern unsigned char *pov_hole_mask;
 extern int pov_hole_hits;            // points marked since the counter was cleared
 extern int pov_hole_plane;           // 1 while the spans of a hole plane are made
 extern unsigned char pov_hole_fill;  // the palette index a hole is filled with
+// cosmergon-pov: the overlay of a shot (COSMERGON.md, "Walking and fighting"): drawn after the outline pass so that no outline
+// grows round it. pov_over holds colour + 1 (0: nothing) at the offset a point has in the picture; pov_over_list the offsets set.
+#define POV_OVER_MAX 16384
+extern unsigned short pov_over[];
+extern int pov_over_list[POV_OVER_MAX];
+extern int pov_over_n;
+extern int pov_over_on;              // 1 while the pass of the viewer's own level is drawn: overlay sprites are made only then
 extern int		dc_yl;
 extern int		dc_yh;
 extern fixed_t		dc_iscale;

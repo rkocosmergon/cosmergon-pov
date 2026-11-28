@@ -34,23 +34,38 @@ OBJDIR=build-headless-sanitize
 OUTPUT=cosmergon-pov-headless-sanitize
 endif
 
+# make -f Makefile.headless NO_FIGHT=1 builds a program without walking and fighting (no pose, `shot` and `hit` are unknown lines,
+# the word `fight` is not in its capabilities; own build directory and binary): what a bridge without the word gets.
+ifeq ($(NO_FIGHT),1)
+CFLAGS+=-DPOV_NO_FIGHT
+OBJDIR=build-headless-nofight
+OUTPUT=cosmergon-pov-headless-nofight
+CAPS=capabilities-nofight
+else
+CAPS=capabilities
+endif
+
 include pov_sources.mk
 SRC_DOOM = $(POV_CORE) doomgeneric_headless.o
 OBJS += $(addprefix $(OBJDIR)/, $(SRC_DOOM))
 
-all: $(OUTPUT) capabilities
+all: $(OUTPUT) $(CAPS)
 
 -include $(OBJS:.o=.d)
 
 clean:
 	rm -rf $(OBJDIR)
-	rm -f $(OUTPUT) capabilities
+	rm -f $(OUTPUT) capabilities capabilities-nofight
 
 # The words of the control lines this build accepts, next to the program: a bridge sends a newer line only
 # when its word is listed (COSMERGON.md, "Capabilities"). tests/test_kinds.py holds the file and the code together.
 capabilities: pov_capabilities.txt
 	@echo [Writing $@]
 	$(VB)cp pov_capabilities.txt $@
+
+capabilities-nofight: pov_capabilities.txt
+	@echo [Writing $@]
+	$(VB)grep -v '^fight$$' pov_capabilities.txt > $@
 
 $(OUTPUT): $(OBJS)
 	@echo [Linking $@]

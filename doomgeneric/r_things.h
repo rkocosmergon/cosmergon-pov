@@ -26,11 +26,19 @@
 
 // cosmergon-pov: one vissprite per thing in view; the control channel has at most 256 things
 // (ids 0..255), the player is never linked into a sector. Overflow is an error (r_things.c).
+// Fight (COSMERGON.md, "Walking and fighting"): at most POV_MAX_SHOTS shots show at once, each a flash and
+// POV_TRACE_SEGMENTS pieces of a trace.
+#define POV_MAX_SHOTS		8
+#define POV_TRACE_SEGMENTS	12
 #ifdef POV_UPSTREAM_LIMITS
 #define MAXVISSPRITES  	128
 #else
-#define MAXVISSPRITES  	256
+#define MAXVISSPRITES  	(256 + POV_MAX_SHOTS * (1 + POV_TRACE_SEGMENTS))
 #endif
+
+// cosmergon-pov: the overlay sprites of a shot (r_things.c)
+void R_ProjectFlash (fixed_t x, fixed_t y, fixed_t z, int frame);
+void R_ProjectTrace (fixed_t x0, fixed_t y0, fixed_t z0, fixed_t x1, fixed_t y1, fixed_t z1, int frame);
 
 extern vissprite_t	vissprites[MAXVISSPRITES];
 extern vissprite_t*	vissprite_p;

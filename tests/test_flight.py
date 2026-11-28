@@ -210,8 +210,8 @@ class WithoutATheme(unittest.TestCase):
 class OldTheme(unittest.TestCase):
     def test_a_theme_with_one_look_of_the_bird_is_drawn_with_that_look(self):
         # a theme made before the looks existed: the sprite HEAD has the frame A only
-        lumps = [(n, d) for n, d in make_theme.build_theme("wueste") if not (n.startswith("HEAD") and n[4] in "BCD")]
-        self.assertEqual(len(lumps), len(make_theme.build_theme("wueste")) - 24)
+        lumps = [(n, d) for n, d in make_theme.build_theme("wueste") if not (n.startswith("HEAD") and n[4] in "BCDE")]
+        self.assertEqual(len(lumps), len(make_theme.build_theme("wueste")) - 32)
         old = os.path.join(WORK.name, "old.wad")
         with open(old, "wb") as handle:
             handle.write(make_theme.wad_bytes(lumps))

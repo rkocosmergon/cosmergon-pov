@@ -460,7 +460,7 @@ def garbage_lines(count, seed=7):
     for _ in range(count):
         n = rng.randint(1, 40)
         s = "".join(chr(rng.randint(33, 126)) for _ in range(n))
-        if s.split(" ")[0] in ("cell", "row", "thing", "gone", "cam", "light", "next", "quit"):
+        if s.split(" ")[0] in ("cell", "row", "thing", "gone", "shot", "hit", "cam", "light", "next", "quit"):
             s = "x" + s
         out.append(s)
     return out
@@ -498,6 +498,9 @@ class BadInput(unittest.TestCase):
             "below 1 cell 48 0 hole", "below 1 cell 0 0 tree", "below 1 cell 0 0", "below 1 thing 256 loot 1 1 0",
             "below 1 thing 1 dragon 1 1 0", "below 1 thing 1 loot 1 1", "below 1 thing 1 loot 1 1 nan", "below 1 gone 256",
             "below 1 gone", "below 17 gone 1", "below 0 thing 1 loot 1 1 0", "BELOW 1 clear", "cell 1 1 HOLE", "row 0 " + "." * 47 + "h",
+            # shot and hit (capability `fight`, tests/test_fight.py has more): the thing 3 of VALID exists, 200 does not
+            "shot", "shot 3", "shot 3 0 0", "shot 256 0", "shot -1 0", "shot x 0", "shot 3 nan", "shot 3 1e99", "shot 3 abc",
+            "shot 200 0", "SHOT 3 0", "shot 3.5 0", "hit", "hit 3 4", "hit 256", "hit -1", "hit x", "hit 200", "HIT 3", "hit 3.5",
             " ".join(["cell"] * 200),            # too many fields
         ]
         lines += garbage_lines(10000)
@@ -676,6 +679,7 @@ class LongRandomSequence(unittest.TestCase):
 
         lines = []
         nexts = 0
+        placed = set()                            # the ids a `shot` or a `hit` may name
         while len(lines) < 20000:
             r = rng.random()
             if r < 0.30:
@@ -683,10 +687,14 @@ class LongRandomSequence(unittest.TestCase):
             elif r < 0.36:
                 lines.append("row %d %s" % (rng.randrange(N), "".join(rng.choice(".#=TH") for _ in range(N))))
             elif r < 0.55:
-                lines.append("thing %d %s %r %r %r" % (rng.randrange(256), rng.choice(["marauder", "loot"]), pos(), pos(),
+                ident = rng.randrange(256)
+                placed.add(ident)
+                lines.append("thing %d %s %r %r %r" % (ident, rng.choice(["marauder", "loot"]), pos(), pos(),
                                                        rng.choice([0, 90, -45, 359.999, 720, rng.uniform(-1e5, 1e5)])))
             elif r < 0.65:
-                lines.append("gone %d" % rng.randrange(256))
+                ident = rng.randrange(256)
+                placed.discard(ident)
+                lines.append("gone %d" % ident)
             elif r < 0.78:
                 lines.append("cam %r %r %r" % (pos(), pos(), rng.uniform(-720, 720)))
             elif r < 0.85:
@@ -709,6 +717,12 @@ class LongRandomSequence(unittest.TestCase):
                 lines.append("light %d" % rng.randrange(256))
             elif r < 0.89:
                 lines.append("origin %d %d" % (rng.randint(-1000000, 1000000), rng.randint(-1000000, 1000000)))
+            elif r < 0.93 and placed:
+                ident = rng.choice(sorted(placed))
+                if rng.random() < 0.7:
+                    lines.append("shot %d %r" % (ident, rng.choice([0, 90, -45, 359.999, 720, rng.uniform(-1e5, 1e5)])))
+                else:
+                    lines.append("hit %d" % ident)
             else:
                 n = rng.choice([1, 1, 1, 2])
                 lines.append("next %d" % n if n > 1 else "next")

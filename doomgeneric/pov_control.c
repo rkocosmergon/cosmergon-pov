@@ -41,6 +41,7 @@
 #include "r_main.h"
 #include "r_sky.h"
 #include "r_state.h"
+#include "r_things.h"
 #include "tables.h"
 #include "w_wad.h"
 #include "z_zone.h"
@@ -115,8 +116,9 @@ static const struct
 //   corpse    POL5 A  a pool of blood: lies on the floor, one look from every side (the own figure is a fallen marauder)
 //   loot      BPAK A  a backpack
 // The last column is the motion (COSMERGON.md, "Own figures", "Flying and perching"): a flier is in the air while its
-// position changes and perches on the floor when it stands; its table lift is the height of its flight.
-typedef enum { MOTION_NONE, MOTION_FLIER } motion_t;
+// position changes and perches on the floor when it stands; its table lift is the height of its flight. A walker shows a
+// walking cycle while its position changes (only with the fight, COSMERGON.md, "Walking and fighting").
+typedef enum { MOTION_NONE, MOTION_FLIER, MOTION_WALKER } motion_t;
 static const struct
 {
     const char *name;
@@ -125,7 +127,7 @@ static const struct
     int         lift;
     motion_t    motion;
 } s_thing_kind[] = {
-    { "marauder", SPR_TROO, 0,  0, MOTION_NONE },
+    { "marauder", SPR_TROO, 0,  0, MOTION_WALKER },
     { "loot",     SPR_BPAK, 0,  0, MOTION_NONE },
     { "monster",  SPR_BOSS, 0,  0, MOTION_NONE },
     { "bird",     SPR_HEAD, 0, 40, MOTION_FLIER },
@@ -207,11 +209,39 @@ enum { LOOK_GLIDE = 0, LOOK_UP = 1, LOOK_DOWN = 2, LOOK_PERCHED = 3, LOOKS = 4 }
 #define POV_BOB_STEPS      49           // one swing up and down: 1.4 s
 #define POV_BOB_UNITS      6            // its height: +-6 units (19 cm)
 
+// Walking and fighting (COSMERGON.md, "Walking and fighting"). Built with -DPOV_NO_FIGHT the program has none of it: no walking,
+// no pose, `shot` and `hit` are unknown lines, and the capabilities file lacks the word `fight` (Makefile.headless NO_FIGHT=1).
+#ifdef POV_NO_FIGHT
+#define POV_FIGHT_ON 0
+#else
+#define POV_FIGHT_ON 1
+#endif
+#define POV_MS_STEPS(ms)   (((ms) * POV_STEPS_PER_SEC + 500) / 1000)
+// The marauder's looks (frames of its sprite, a theme with the strip of ten brings all): A idle, B..G the walking cycle, H fire,
+// I hit, J fall (shown later, with the height from the stream). The bird's fifth look is its strike.
+enum { WALK_LOOKS = 6, LOOK_WALK0 = 1, LOOK_FIRE = 7, LOOK_HIT = 8, LOOK_FALL = 9, MARAUDER_LOOKS = 10, LOOK_ATTACK = 4, BIRD_LOOKS = 5 };
+enum { POSE_NONE = 0, POSE_SHOT, POSE_HIT };
+#define POV_WALK_BEAT_STEPS 5           // one picture of the walking cycle: 5 steps (143 ms), the cycle of six 0.86 s
+#define POV_WALK_HOLD_STEPS 14          // a walker stands when its position did not change for this long: 0.4 s, two lines of the slowest writer
+#define POV_FIRE_STEPS      POV_MS_STEPS(300)   // the pose after `shot` (marauder fire, bird attack)
+#define POV_HIT_STEPS       POV_MS_STEPS(250)   // the pose after `hit`
+#define POV_TRACE_STEPS     POV_MS_STEPS(120)   // the trace of a shot is seen this long
+#define POV_FLASH_FRAME     2           // steps a picture of the muzzle flash is seen (two pictures: 4 steps = 114 ms)
+#define POV_TRACE_RANGE     384         // units: 12 m, the longest trace
+#define POV_TRACE_PIECE     32          // units: one vissprite (r_things.h POV_TRACE_SEGMENTS pieces make the range)
+#define POV_RAY_STEP        2           // units: the wall test along the trace
+#define POV_MUZZLE_MARAUDER_H   40      // units over the floor: the height of the gun (the eye is 41)
+#define POV_MUZZLE_MARAUDER_FWD 20      // units in front of the origin (the body's radius is 19)
+#define POV_MUZZLE_MONSTER_H    60
+#define POV_MUZZLE_MONSTER_FWD  30
+
 typedef struct
 {
     int           used;
     int           linked;
     int           kind;                 // index in s_thing_kind
+    int           pose;                 // POSE_*: a shot or a hit seen until pose_until
+    unsigned long pose_until;
     unsigned      seed;                 // the id: keeps a flock from beating in step
     fixed_t       moved_x, moved_y;     // where the last line left it
     unsigned long moved_step;           // the clock when its position last changed
@@ -913,6 +943,162 @@ static int thing_air(const pov_thing_t *t, unsigned long step)
     return (int)air;
 }
 
+// A shot (line `shot`): where the flash is and the trace goes, from when it is seen. Fixed for its life of a few steps.
+typedef struct
+{
+    int           used;
+    int           flash;                // the muzzle flash is shown (a marauder's)
+    unsigned long start;                // the step of its first picture
+    fixed_t       fx, fy, fz;           // the muzzle
+    fixed_t       ex, ey;               // the end of the trace (the first wall or POV_TRACE_RANGE)
+    int           pieces;               // 0: no trace
+} shot_t;
+
+static shot_t s_shots[POV_MAX_SHOTS];
+static int s_shot_next = 0;
+static unsigned s_shots_shown = 0;      // the signature of the shots at the last drawn picture (live mode)
+
+// The step of the next picture: blocking mode draws a picture after every `next` and counts the step in it; live mode counts on.
+static unsigned long fight_now(void)
+{
+    return s_live ? s_step : s_step + 1;
+}
+
+// Whether the theme has the small sprites of a shot (`PUFF` A, B, C).
+static int fight_art(void)
+{
+    return POV_FIGHT_ON && s_theme_on && sprites[SPR_PUFF].numframes >= 3;
+}
+
+// What of a shot is seen at `step`: bit 0..1 the flash picture + 1 (0 none), bit 2 the trace.
+static unsigned shot_stage(const shot_t *sh, unsigned long step)
+{
+    unsigned long age = step - sh->start;
+    unsigned stage = 0;
+
+    if (!sh->used || step < sh->start)
+    {
+        return 0;
+    }
+    if (sh->flash && age < 2 * POV_FLASH_FRAME)
+    {
+        stage = 1 + (unsigned)(age / POV_FLASH_FRAME);
+    }
+    if (sh->pieces > 0 && age < POV_TRACE_STEPS)
+    {
+        stage |= 4;
+    }
+    return stage;
+}
+
+static unsigned shots_signature(unsigned long step)
+{
+    unsigned sig = 0;
+    int i;
+
+    for (i = 0; i < POV_MAX_SHOTS; i++)
+    {
+        sig = sig * 8u + shot_stage(&s_shots[i], step);
+    }
+    return sig;
+}
+
+// A shot of thing `id` along `degrees`: the trace runs at the height of the gun to the first point whose floor is higher
+// than that (a wall, a tower, a cell) or POV_TRACE_RANGE. The muzzle and the trace are fixed for the life of the shot.
+static void shot_make(const pov_thing_t *t, double degrees, int flash, int fwd, int height)
+{
+    shot_t *sh = &s_shots[s_shot_next];
+    const double rad = fmod(degrees, 360.0) * 3.14159265358979323846 / 180.0;
+    const double cx = cos(rad), cy = sin(rad);
+    fixed_t z, x, y, lastx, lasty;
+    int d;
+
+    s_shot_next = (s_shot_next + 1) % POV_MAX_SHOTS;
+    memset(sh, 0, sizeof(*sh));
+    z = R_PointInSubsector(t->mo.x, t->mo.y)->sector->floorheight + height * FRACUNIT;
+    sh->used = 1;
+    sh->flash = flash;
+    sh->start = fight_now();
+    sh->fx = lastx = t->mo.x + (fixed_t)floor(cx * fwd * FRACUNIT + 0.5);
+    sh->fy = lasty = t->mo.y + (fixed_t)floor(cy * fwd * FRACUNIT + 0.5);
+    sh->fz = z;
+    for (d = POV_RAY_STEP; d <= POV_TRACE_RANGE; d += POV_RAY_STEP)
+    {
+        x = sh->fx + (fixed_t)floor(cx * d * FRACUNIT + 0.5);
+        y = sh->fy + (fixed_t)floor(cy * d * FRACUNIT + 0.5);
+        if (R_PointInSubsector(x, y)->sector->floorheight > z)
+        {
+            break;
+        }
+        lastx = x;
+        lasty = y;
+    }
+    sh->ex = lastx;
+    sh->ey = lasty;
+    if (lastx != sh->fx || lasty != sh->fy)
+    {
+        const double len = sqrt(((double)(lastx - sh->fx)) * ((double)(lastx - sh->fx))
+                                + ((double)(lasty - sh->fy)) * ((double)(lasty - sh->fy))) / FRACUNIT;
+
+        sh->pieces = (int)ceil(len / POV_TRACE_PIECE);
+        if (sh->pieces > POV_TRACE_SEGMENTS)
+        {
+            sh->pieces = POV_TRACE_SEGMENTS;
+        }
+    }
+    s_dirty = 1;
+}
+
+// Called by the renderer (r_things.c R_DrawMasked) once a picture: the flash and the pieces of the trace of the shots seen now.
+void POV_FightSprites(void)
+{
+    const unsigned long step = s_step;
+    int i, k;
+
+    if (!fight_art())
+    {
+        return;
+    }
+    for (i = 0; i < POV_MAX_SHOTS; i++)
+    {
+        const shot_t *sh = &s_shots[i];
+        const unsigned stage = shot_stage(sh, step);
+
+        if (stage & 3)
+        {
+            R_ProjectFlash(sh->fx, sh->fy, sh->fz, (int)(stage & 3) - 1);
+        }
+        if (stage & 4)
+        {
+            for (k = 0; k < sh->pieces; k++)
+            {
+                const double a = (double)k / sh->pieces, b = (double)(k + 1) / sh->pieces;
+
+                R_ProjectTrace(sh->fx + (fixed_t)((double)(sh->ex - sh->fx) * a), sh->fy + (fixed_t)((double)(sh->ey - sh->fy) * a), sh->fz,
+                               sh->fx + (fixed_t)((double)(sh->ex - sh->fx) * b), sh->fy + (fixed_t)((double)(sh->ey - sh->fy) * b), sh->fz, 2);
+            }
+        }
+    }
+}
+
+// Puts the overlay of the shots on the picture (after the outline pass) and clears it.
+static void overlay_apply(void)
+{
+    int i;
+
+    for (i = 0; i < pov_over_n; i++)
+    {
+        const int p = pov_over_list[i];
+
+        if (pov_over[p] != 0)
+        {
+            I_VideoBuffer[p] = (unsigned char)(pov_over[p] - 1);
+            pov_over[p] = 0;
+        }
+    }
+    pov_over_n = 0;
+}
+
 // The frame of a kind's sprite and the height over its floor that a thing shows at `step`. A flier perched is on the floor;
 // in the air it beats its wings, floats at its lift and swings up and down by a few units; landing and take-off are eased.
 static void thing_look(const pov_thing_t *t, unsigned long step, int *look, int *lift)
@@ -939,6 +1125,21 @@ static void thing_look(const pov_thing_t *t, unsigned long step, int *look, int 
         {
             *look = air == 0 ? LOOK_PERCHED : beat[phase];
         }
+        if (POV_FIGHT_ON && s_theme_on && t->pose == POSE_SHOT && step < t->pose_until && sprites[s_thing_kind[kind].sprite].numframes >= BIRD_LOOKS)
+        {
+            *look = LOOK_ATTACK;
+        }
+    }
+    else if (POV_FIGHT_ON && s_theme_on && s_thing_kind[kind].motion == MOTION_WALKER && sprites[s_thing_kind[kind].sprite].numframes >= MARAUDER_LOOKS)
+    {
+        if (step < t->pose_until && t->pose != POSE_NONE)
+        {
+            *look = t->pose == POSE_SHOT ? LOOK_FIRE : LOOK_HIT;
+        }
+        else if (step - t->moved_step < POV_WALK_HOLD_STEPS)
+        {
+            *look = LOOK_WALK0 + (int)(((step + t->seed * 3u) / POV_WALK_BEAT_STEPS) % WALK_LOOKS);
+        }
     }
 }
 
@@ -948,10 +1149,12 @@ static void thing_place(int id, int kind, fixed_t x, fixed_t y, angle_t angle)
 
     if (!t->used || t->kind != kind)
     {
-        // seen for the first time: a flier is taken to be in flight (it entered the window moving)
-        t->moved_step = s_step;
+        // seen for the first time: a flier is taken to be in flight (it entered the window moving), a walker to stand
+        t->moved_step = s_thing_kind[kind].motion == MOTION_WALKER ? s_step - POV_WALK_HOLD_STEPS : s_step;
         t->air = POV_AIR_STEPS;
         t->air_step = s_step;
+        t->pose = POSE_NONE;
+        t->pose_until = 0;
     }
     else
     {
@@ -1003,7 +1206,7 @@ static int things_changed(void)
         const pov_thing_t *t = &s_things[i];
         int look, lift;
 
-        if (t->used && s_thing_kind[t->kind].motion != MOTION_NONE)
+        if (t->used && s_thing_kind[t->kind].motion != MOTION_NONE && (POV_FIGHT_ON || s_thing_kind[t->kind].motion == MOTION_FLIER))
         {
             thing_look(t, s_step, &look, &lift);
             if (look != t->shown_look || lift != t->shown_lift)
@@ -1011,8 +1214,16 @@ static int things_changed(void)
                 return 1;
             }
         }
+        else if (t->used && POV_FIGHT_ON && t->pose != POSE_NONE)
+        {
+            thing_look(t, s_step, &look, &lift);
+            if (look != t->shown_look)
+            {
+                return 1;
+            }
+        }
     }
-    return 0;
+    return shots_signature(s_step) != s_shots_shown;
 }
 
 // Floors may have changed since a thing was placed: z follows the floor of its cell; the eye
@@ -1039,12 +1250,13 @@ static void commit(void)
     }
     p->mo->z = p->mo->subsector->sector->floorheight;
     p->viewz = p->mo->z + POV_EYE * FRACUNIT;
+    s_shots_shown = shots_signature(s_step);
 }
 
 // ---------------------------------------------------------------------------------------
 // Parser: one line -> one validated command. Nothing is applied before the whole line is valid.
 // ---------------------------------------------------------------------------------------
-typedef enum { OP_CELL, OP_ROW, OP_THING, OP_GONE, OP_CAM, OP_LIGHT, OP_NEXT, OP_SIZE, OP_ORIGIN, OP_DAYTIME, OP_CLOUDS, OP_WORLD, OP_CUBE, OP_NOCUBE, OP_SHAFT, OP_BELOW_ROW, OP_BELOW_CELL, OP_BELOW_THING, OP_BELOW_GONE, OP_BELOW_CLEAR, OP_QUIT } op_t;
+typedef enum { OP_CELL, OP_ROW, OP_THING, OP_GONE, OP_SHOT, OP_HIT, OP_CAM, OP_LIGHT, OP_NEXT, OP_SIZE, OP_ORIGIN, OP_DAYTIME, OP_CLOUDS, OP_WORLD, OP_CUBE, OP_NOCUBE, OP_SHAFT, OP_BELOW_ROW, OP_BELOW_CELL, OP_BELOW_THING, OP_BELOW_GONE, OP_BELOW_CLEAR, OP_QUIT } op_t;
 
 typedef struct
 {
@@ -1496,6 +1708,36 @@ static const char *parse_line(const unsigned char *line, size_t len, command_t *
         c->op = OP_GONE;
         return parse_int(tok[1], 0, POVC_MAX_THINGS - 1, &c->a) ? NULL : "id must be an integer 0..255";
     }
+    if (POV_FIGHT_ON && strcmp(tok[0], "shot") == 0)
+    {
+        if (ntok != 3)
+        {
+            return "shot needs <id> <angle>";
+        }
+        c->op = OP_SHOT;
+        if (!parse_int(tok[1], 0, POVC_MAX_THINGS - 1, &c->a))
+        {
+            return "id must be an integer 0..255";
+        }
+        if (!s_things[c->a].used)
+        {
+            return "shot: no such thing";
+        }
+        return parse_angle(tok[2], &c->angle);
+    }
+    if (POV_FIGHT_ON && strcmp(tok[0], "hit") == 0)
+    {
+        if (ntok != 2)
+        {
+            return "hit needs <id>";
+        }
+        c->op = OP_HIT;
+        if (!parse_int(tok[1], 0, POVC_MAX_THINGS - 1, &c->a))
+        {
+            return "id must be an integer 0..255";
+        }
+        return s_things[c->a].used ? NULL : "hit: no such thing";
+    }
     if (strcmp(tok[0], "cam") == 0)
     {
         if (ntok != 4)
@@ -1659,6 +1901,39 @@ static void apply(const command_t *c)
             s_dirty = 1;
         }
         break;
+    case OP_SHOT:
+    {
+        pov_thing_t *t = &s_things[c->a];
+        const motion_t motion = s_thing_kind[t->kind].motion;
+
+        if (motion == MOTION_FLIER || motion == MOTION_WALKER)
+        {
+            t->pose = POSE_SHOT;                    // marauder: fire, bird: attack (thing_look)
+            t->pose_until = fight_now() + POV_FIRE_STEPS;
+        }
+        if (strcmp(s_thing_kind[t->kind].name, "marauder") == 0)
+        {
+            shot_make(t, c->angle, 1, POV_MUZZLE_MARAUDER_FWD, POV_MUZZLE_MARAUDER_H);
+        }
+        else if (strcmp(s_thing_kind[t->kind].name, "monster") == 0)
+        {
+            shot_make(t, c->angle, 0, POV_MUZZLE_MONSTER_FWD, POV_MUZZLE_MONSTER_H);
+        }
+        s_dirty = 1;
+        break;
+    }
+    case OP_HIT:
+    {
+        pov_thing_t *t = &s_things[c->a];
+
+        if (s_thing_kind[t->kind].motion == MOTION_WALKER)
+        {
+            t->pose = POSE_HIT;
+            t->pose_until = fight_now() + POV_HIT_STEPS;
+        }
+        s_dirty = 1;
+        break;
+    }
     case OP_CAM:
         camera_place(to_fixed_world(c->x), to_fixed_world(c->y), to_bam(c->angle));
         break;
@@ -2798,7 +3073,9 @@ static void render_frame(void)
     pov_hole_mask = s_mask;
     pov_hole_hits = 0;
     pov_hole_fill = (unsigned char)POV_DarkestIndex();
+    pov_over_on = 1;            // the overlay of the shots belongs to the viewer's own level
     R_RenderPlayerView(&players[consoleplayer]);
+    pov_over_on = 0;
     if (pov_hole_hits > 0)
     {
         below_passes();
@@ -2812,6 +3089,7 @@ static void render_frame(void)
     {
         outline_pass();
     }
+    overlay_apply();
     s_dirty = 0;
     // blocking: the window's snap ends with the first frame (a `next` ends a picture); live it ends in the
     // tick, when the filling has had its time (POV_ControlTick)

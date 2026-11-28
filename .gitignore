@@ -21,3 +21,4 @@ out/
 __pycache__/
 assets/freedoom/COPYING.txt
 capabilities
+capabilities-nofight

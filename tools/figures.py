@@ -38,8 +38,14 @@ KINDS = {
 # kind -> number of looks (frames A, B, ...) per rotation where it is more than one. The bird has four: A glide (wings
 # half spread), B wings up, C wings down, D perched (wings folded, on the ground). The program chooses by time and by
 # whether the thing moves (COSMERGON.md, "Own figures"). A kind of several looks is ONE file per direction: the looks side by
-# side in a strip, the table in the private chunk `cFRM`.
-FRAMES = {"bird": 4}
+# side in a strip, the table in the private chunk `cFRM`. With the fight (COSMERGON.md, "Walking and fighting") the bird has a
+# fifth look, E attack (the strike), and the marauder ten: A idle, B..G the six pictures of a walking cycle, H fire, I hit, J fall.
+FRAMES = {"bird": 5, "marauder": 10}
+
+# The small sprites of a shot, procedural (no template file): sprite `PUFF`, frames A and B the two pictures of the muzzle flash
+# (2 x 2 units at the most, origin in the middle), frame C the one point the trace is coloured from (the program draws the trace
+# itself as a line one point wide; the colour is this point's). The tones are those of the role `own` (bright in every theme).
+FIGHT_SPRITE = "PUFF"
 
 PRIVATE_ORIGIN = b"cORg"
 PRIVATE_FRAMES = b"cFRM"
@@ -232,4 +238,13 @@ def sprite_lumps(directory: str | None = None) -> list[tuple[str, bytes]]:
                 direction = (-(n - 1)) % 8 if rotations else 0
                 grid, left, top = read_template(os.path.join(directory, template_name(kind, direction)), look)
                 lumps.append(("%s%s%d" % (sprite, chr(ord(frame) + look), n), patch_lump(grid, left, top)))
-    return [("S_START", b"")] + lumps + [("S_END", b"")]
+    return [("S_START", b"")] + lumps + fight_lumps() + [("S_END", b"")]
+
+
+def fight_lumps() -> list[tuple[str, bytes]]:
+    """`PUFFA0`, `PUFFB0` (the muzzle flash, two pictures) and `PUFFC0` (the colour of the trace), see FIGHT_SPRITE."""
+    import theme_art as art
+    bright, dim = art.I_ROLE["own"]["t0"], art.I_ROLE["own"]["t1"]
+    return [(FIGHT_SPRITE + "A0", patch_lump([[bright, bright], [bright, bright]], 1, 1)),
+            (FIGHT_SPRITE + "B0", patch_lump([[dim, None], [None, dim]], 1, 1)),
+            (FIGHT_SPRITE + "C0", patch_lump([[bright]], 0, 0))]

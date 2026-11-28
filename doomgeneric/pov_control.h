@@ -74,6 +74,9 @@ void POV_ControlSummary(FILE *out);
 // wait != 0 blocks until data or end of input.
 int DG_ControlRead(unsigned char *buf, int max, int wait);
 
+// The renderer asks once a picture for the flash and the trace of the shots seen now (pov_control.c, r_things.c R_DrawMasked).
+void POV_FightSprites(void);
+
 extern int pov_hw_vissprites;       // high water mark (r_things.c)
 
 #endif

@@ -58,11 +58,13 @@ BIRD = {(41, 39, 59): ("tower", "y1"), (77, 69, 104): ("tower", "y0"), (124, 115
         (183, 162, 61): ("own", "t0"), (174, 137, 47): ("wall", "t0"), (93, 87, 86): ("tower", "y0"),
         (255, 237, 160): ("own", "t0")}
 # kind -> (picture name pattern, table); directions 0..7 where the pattern has %d. A tuple of patterns: one look each, in the
-# order of the frames (the bird: glide, wings up, wings down, perched), written as one strip per direction
+# order of the frames (the bird: glide, wings up, wings down, perched, attack; the marauder: idle, walk 0..5, fire, hit, fall),
+# written as one strip per direction
 KINDS = {
-    "marauder": ("idle_dir%d.png", DARK),
+    "marauder": (("idle_dir%d.png",) + tuple("walk_%d_dir%%d.png" % n for n in range(6))
+                 + ("fire_dir%d.png", "hit_dir%d.png", "fall_dir%d.png"), DARK),
     "monster": ("idle_dir%d.png", MONSTER),
-    "bird": (("glide_dir%d.png", "flap_a_dir%d.png", "flap_b_dir%d.png", "sit_dir%d.png"), BIRD),
+    "bird": (("glide_dir%d.png", "flap_a_dir%d.png", "flap_b_dir%d.png", "sit_dir%d.png", "attack_dir%d.png"), BIRD),
     "corpse": ("idle_dir0.png", DARK),
     "loot": ("idle_dir0.png", LOOT),
 }

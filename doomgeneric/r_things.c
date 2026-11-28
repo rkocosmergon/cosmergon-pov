@@ -21,7 +21,9 @@
 
 
 
+#include <math.h>
 #include <stdint.h>
+#include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -354,6 +356,27 @@ short*		mceilingclip;
 fixed_t		spryscale;
 fixed_t		sprtopscreen;
 
+// cosmergon-pov (COSMERGON.md, "Walking and fighting"): the column drawer of an overlay sprite. It does what R_DrawColumn does
+// (same source, same colormap, same steps) but writes into pov_over, not into the picture.
+static void R_DrawOverlayColumn (void)
+{
+    int		count = dc_yh - dc_yl;
+    fixed_t	frac = dc_texturemid + (dc_yl-centery)*dc_iscale;
+    int		row;
+    extern int	columnofs[];
+
+    if (count < 0)
+	return;
+    for (row = dc_yl; row <= dc_yh; row++, frac += dc_iscale)
+    {
+	const int p = row * pov_stride + columnofs[dc_x];
+
+	if (pov_over[p] == 0 && pov_over_n < POV_OVER_MAX)
+	    pov_over_list[pov_over_n++] = p;
+	pov_over[p] = (unsigned short)(dc_colormap[dc_source[(frac>>FRACBITS)&127]] + 1);
+    }
+}
+
 void R_DrawMaskedColumn (column_t* column)
 {
     int		topscreen;
@@ -386,8 +409,17 @@ void R_DrawMaskedColumn (column_t* column)
 	    // Drawn by either R_DrawColumn
 	    //  or (SHADOW) R_DrawFuzzColumn.
 	    colfunc ();	
+	    // cosmergon-pov: a sprite point covers the overlay of a shot behind it
+	    if (pov_over_on && pov_over_n > 0 && colfunc != R_DrawOverlayColumn)
+	    {
+		extern int columnofs[];
+		int row;
+
+		for (row = dc_yl; row <= dc_yh; row++)
+		    pov_over[row * pov_stride + columnofs[dc_x]] = 0;
+	    }
 	    // cosmergon-pov: a sprite point covers a hole point (pov_control.c, "Holes and the levels below")
-	    if (pov_hole_mask != NULL && pov_hole_hits > 0)
+	    if (pov_hole_mask != NULL && pov_hole_hits > 0 && colfunc != R_DrawOverlayColumn)
 	    {
 		extern int columnofs[];
 		int row;
@@ -425,7 +457,11 @@ R_DrawVisSprite
 
     dc_colormap = vis->colormap;
     
-    if (!dc_colormap)
+    if (vis->overlay == 1)
+    {
+	colfunc = R_DrawOverlayColumn;
+    }
+    else if (!dc_colormap)
     {
 	// NULL colormap = shadow draw
 	colfunc = fuzzcolfunc;
@@ -566,6 +602,7 @@ void R_ProjectSprite (mobj_t* thing)
     
     // store information in a vissprite
     vis = R_NewVisSprite ();
+    vis->overlay = 0;
     vis->mobjflags = thing->flags;
     vis->scale = xscale<<detailshift;
     vis->gx = thing->x;
@@ -623,6 +660,147 @@ void R_ProjectSprite (mobj_t* thing)
 
 
 
+
+// cosmergon-pov (COSMERGON.md, "Walking and fighting"): the small sprites of a shot, `PUFF` frames A, B (the muzzle flash) and C
+// (the colour of the trace). Both are overlays: pov_control.c puts them on the picture after the outline pass.
+//
+// The muzzle flash is an ordinary sprite projected from a mobj that is in no sector.
+void R_ProjectFlash (fixed_t x, fixed_t y, fixed_t z, int frame)
+{
+    static mobj_t	flash;
+    vissprite_t*	before = vissprite_p;
+
+    memset (&flash, 0, sizeof(flash));
+    flash.x = x;
+    flash.y = y;
+    flash.z = z;
+    flash.sprite = SPR_PUFF;
+    flash.frame = frame | FF_FULLBRIGHT;
+    R_ProjectSprite (&flash);
+    if (vissprite_p != before)
+	(vissprite_p-1)->overlay = 1;
+}
+
+// A point of the world on the picture: x and y in points (fractions kept), the scale of the engine; 0 when it is behind the view.
+static int R_ProjectPoint (fixed_t wx, fixed_t wy, fixed_t wz, double* sx, double* sy, fixed_t* xscale)
+{
+    fixed_t	tr_x = wx - viewx;
+    fixed_t	tr_y = wy - viewy;
+    fixed_t	tz = FixedMul(tr_x,viewcos) + FixedMul(tr_y,viewsin);
+    fixed_t	tx;
+
+    if (tz < pov_minz)
+	return 0;
+    *xscale = FixedDiv (projection, tz);
+    tx = -(FixedMul(tr_y,viewcos) - FixedMul(tr_x,viewsin));
+    *sx = ((double)centerxfrac + (double)tx * (double)*xscale / FRACUNIT) / FRACUNIT;
+    *sy = ((double)centeryfrac - (double)(wz - viewz) * (double)*xscale / FRACUNIT) / FRACUNIT;
+    return 1;
+}
+
+// A piece of the trace of a shot: the straight line from one point of the world to another, one point wide on the picture.
+// A straight line of the world is a straight line on the picture, so two projected ends are all it takes; it is drawn
+// (R_DrawTraceLine) after the walls and sprites in front of it have clipped it like a sprite. The piece is short (a vissprite
+// has one depth for the clipping), the trace is several of them.
+void R_ProjectTrace (fixed_t x0, fixed_t y0, fixed_t z0, fixed_t x1, fixed_t y1, fixed_t z1, int frame)
+{
+    double		ax, ay, bx, by;
+    fixed_t		sa, sb;
+    int			lo, hi;
+    vissprite_t*	vis;
+    spriteframe_t*	sprframe;
+
+    if (!R_ProjectPoint (x0, y0, z0, &ax, &ay, &sa) || !R_ProjectPoint (x1, y1, z1, &bx, &by, &sb))
+	return;
+    lo = (int)floor (ax < bx ? ax : bx);
+    hi = (int)floor (ax < bx ? bx : ax);
+    if (hi < 0 || lo >= viewwidth)
+	return;
+    if (lo < 0)
+	lo = 0;
+    if (hi >= viewwidth)
+	hi = viewwidth - 1;
+    sprframe = &sprites[SPR_PUFF].spriteframes[frame];
+    vis = R_NewVisSprite ();
+    vis->overlay = 2;
+    vis->mobjflags = 0;
+    vis->x1 = lo;
+    vis->x2 = hi;
+    vis->gx = (x0 >> 1) + (x1 >> 1);
+    vis->gy = (y0 >> 1) + (y1 >> 1);
+    vis->gz = z0 < z1 ? z0 : z1;
+    vis->gzt = z0 < z1 ? z1 : z0;
+    vis->scale = (sa >> 1) + (sb >> 1);
+    vis->patch = sprframe->lump[0];
+    vis->colormap = colormaps;
+    vis->lx0 = ax;
+    vis->ly0 = ay;
+    vis->lx1 = bx;
+    vis->ly1 = by;
+}
+
+// The line of an overlay piece, clipped by the arrays of R_DrawSprite (mfloorclip, mceilingclip): in each column one point
+// where the line is flatter than 45 degrees, else the run of points it crosses in that column.
+static void R_DrawTraceLine (vissprite_t* spr)
+{
+    patch_t*	patch = W_CacheLumpNum (spr->patch+firstspritelump, PU_CACHE);
+    const byte	colour = spr->colormap[*((byte *)patch + LONG(patch->columnofs[0]) + 3)];
+    const double dx = spr->lx1 - spr->lx0;
+    const double dy = spr->ly1 - spr->ly0;
+    extern int	columnofs[];
+    int		x;
+
+    for (x = spr->x1 ; x <= spr->x2 ; x++)
+    {
+	double	t0 = 0.0, t1 = 1.0, y0, y1;
+	int	r0, r1, row;
+
+	if (dx != 0.0)
+	{
+	    double ta = (x - spr->lx0) / dx;
+	    double tb = (x + 1 - spr->lx0) / dx;
+
+	    if (ta > tb)
+	    {
+		const double swap = ta;
+
+		ta = tb;
+		tb = swap;
+	    }
+	    t0 = ta > 0.0 ? ta : 0.0;
+	    t1 = tb < 1.0 ? tb : 1.0;
+	    if (t0 > t1)
+		continue;
+	}
+	y0 = spr->ly0 + dy * t0;
+	y1 = spr->ly0 + dy * t1;
+	if (y0 > y1)
+	{
+	    const double swap = y0;
+
+	    y0 = y1;
+	    y1 = swap;
+	}
+	if (y1 - y0 <= 1.0)
+	    r0 = r1 = (int)floor ((y0 + y1) * 0.5);
+	else
+	{
+	    r0 = (int)floor (y0);
+	    r1 = (int)floor (y1);
+	}
+	for (row = r0 ; row <= r1 ; row++)
+	{
+	    int p;
+
+	    if (row <= mceilingclip[x] || row >= mfloorclip[x] || row < 0 || row >= viewheight)
+		continue;
+	    p = row * pov_stride + columnofs[x];
+	    if (pov_over[p] == 0 && pov_over_n < POV_OVER_MAX)
+		pov_over_list[pov_over_n++] = p;
+	    pov_over[p] = (unsigned short)(colour + 1);
+	}
+    }
+}
 
 //
 // R_AddSprites
@@ -965,6 +1143,11 @@ void R_DrawSprite (vissprite_t* spr)
 		
     mfloorclip = clipbot;
     mceilingclip = cliptop;
+    if (spr->overlay == 2)
+    {
+	R_DrawTraceLine (spr);
+	return;
+    }
     R_DrawVisSprite (spr, spr->x1, spr->x2);
 }
 
@@ -979,6 +1162,10 @@ void R_DrawMasked (void)
     vissprite_t*	spr;
     drawseg_t*		ds;
 	
+#ifdef POV_VIEW_ONLY
+    if (pov_over_on)
+	POV_FightSprites ();	// cosmergon-pov: the flash and the trace of the shots
+#endif
     R_SortVisSprites ();
 
     if (vissprite_p > vissprites)

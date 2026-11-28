@@ -109,7 +109,7 @@ Highwater marks of one run are printed at exit (`headless: highwater ...`).
 | `MAXOPENINGS` | r_plane.c:52, check :378 | 20480 (`SCREENWIDTH*64`) | 486400 (was 121600 for 320 wide) | a screen column is covered by at most 95 lines (47 + 47 inner + 1 border) x2 for rounding of column borders at shared vertices x2 for the top and bottom clip array copied per drawseg: 380 per column, times the widest picture `POV_MAX_W` 1280 (the bound is per column, so it scales with the width and with nothing else) | checked only at the end of the frame, after writing past the array | `I_Error` before each write (r_segs.c, `POV_NeedOpenings`) |
 | `MAXSEGS` (solidsegs) | r_bsp.c:81 | 32 | 642 (was 162) | posts are separated by at least one column: at most `POV_MAX_W/2` = 640, plus 2 sentinels | no check, wrote past the array | `I_Error` (r_bsp.c, insertion) |
 | zone memory | i_system.c:58-59 | 6 MiB | 24 MiB (9 until the themes with variants) | 6 MiB upstream plus this map's level data, which stays in the zone: 2.29 MiB (vertexes 19208, segs 516096, subsectors 36864, sectors 294912, lines 413952, sides 221184, nodes 119756, blockmap 27656 + links 18432, reject 663552, line lists 73728 bytes; struct sizes from `sizeof` in this build); a theme with variants adds 64 wall textures of 256 x 256 (a 64 KiB composite and two 34 KiB patches each, 8.5 MiB) and 52 flats of 64 KiB (3.4 MiB), purgeable but kept while in view | `Z_Malloc` ends in `I_Error` | unchanged (`I_Error`); `MIN_RAM` = `DEFAULT_RAM`, so a failed allocation says so |
-| `MAXVISSPRITES` | r_things.h:25, r_things.c:322 | 128 | 256 | one vissprite per thing in view; the control channel (P3) has at most 256 things (ids 0..255), the player is never linked into a sector | extra sprites dropped (quietly) | `I_Error` |
+| `MAXVISSPRITES` | r_things.h:25, r_things.c:322 | 128 | 360 (`256 + POV_MAX_SHOTS * (1 + POV_TRACE_SEGMENTS)`; 256 before the fight) | one vissprite per thing in view (the control channel (P3) has at most 256 things (ids 0..255), the player is never linked into a sector), and per shot a flash and 12 pieces of a trace, 8 shots at most at a time | extra sprites dropped (quietly) | `I_Error` |
 | `MAXSPECIALCROSS`, `MAXINTERCEPTS` | p_local.h:155,219 | | | no special lines, no shooting, no input | | not reachable |
 | `short` blockmap offsets | p_setup.c:84 (signed) | 32767 | | the lump has 13828 shorts; the generator refuses more than 32767 | | generator error |
 | fixed-point distance | r_main.c `SlopeDiv` (`num<<3` in 32 bits) | | | deltas must stay below 8192 units; the map is 6144 wide | | not reachable |
@@ -149,6 +149,8 @@ corner; angles in degrees, 0 = east, counter-clockwise.
 | `row <y> <48 characters>` | a whole row, west to east: `.` empty, `#` cell, `=` wall, `T` tower, `O` own, and with the capability `ring` `R` ring, `K` alcove, `P` shaftlo, `Q` shafthi, and with the capability `hole` `H` hole | exactly 48 characters |
 | `thing <id> <kind> <x> <y> <angle>` | places or moves a thing: `marauder`, `loot`, and with the capability `kinds` `monster`, `bird`, `corpse` ("Thing kinds") | id 0..255; 0 <= x, y < 48; angle within +-1,000,000 |
 | `gone <id>` | removes a thing (unknown id: nothing happens) | id 0..255 |
+| `shot <id> <angle>` | the thing fires along the angle (a marauder: 300 ms of its fire look, a muzzle flash and a trace; a bird: 300 ms of its attack; a monster: the trace only); capability `fight` ("Walking and fighting") | id of a thing that was placed (else rejected), angle as for `thing` |
+| `hit <id>` | the thing is hit (a marauder: 250 ms of its hit look; the others show nothing new); capability `fight` | id of a thing that was placed (else rejected) |
 | `cam <x> <y> <angle>` | camera; the eye is 41 units above the floor of the cell it stands in | as `thing` |
 | `light <level>` | light level of all sectors | 0..255 |
 | `next [n]` | draw n frames (default 1) with the state reached so far | 1..1,000,000 |
@@ -187,7 +189,7 @@ writes every 64th frame.
 ### Upstream changes
 
 `d_main.c` (tick and start), `r_things.c` (no weapon; vissprite overflow is an error; 64-bit compare in
-`R_ProjectSprite`, an overflow of `tz << 2` found by UBSan; a sprite point covers a hole point, `R_DrawMaskedColumn`), `r_things.h` (limit 256),
+`R_ProjectSprite`, an overflow of `tz << 2` found by UBSan; a sprite point covers a hole point, `R_DrawMaskedColumn`), `r_things.h` (limit 256 plus the shots, `r_defs.h` the overlay fields of a vissprite; the overlay of a shot, "Walking and fighting"),
 and for the holes ("Holes and the levels below") `r_plane.c` (`R_MapPlane`, `R_DrawPlanes`), `r_draw.c`, `r_draw.h`, `i_video.c`, `i_video.h`. Each is marked
 `// cosmergon-pov:`.
 
@@ -232,6 +234,7 @@ The file `capabilities` next to the program (built by `make -f Makefile.headless
 | `shaft` | `shaft <x> <y> <height>` ("The field's rim") |
 | `hole` | the cell kind `hole`, the row character `H` ("Holes and the levels below") |
 | `below` | `below <k> row`, `below <k> cell`, `below <k> thing`, `below <k> gone`, `below <k> clear` ("Holes and the levels below") |
+| `fight` | `shot <id> <angle>`, `hit <id>`; the marauder's walking cycle needs no line but belongs to the word ("Walking and fighting") |
 
 **A bridge sends the lines of a word only when the word is in that file** (a missing file: none of them). An older program
 rejects such a line as a whole (counted, harmless), but the picture would lack what the line means. `tests/test_kinds.py` holds
@@ -430,19 +433,22 @@ needs neither Blender nor any picture outside this repository. Without a theme t
   the metre, 8 directions. `tools/make_figures.py <picture-dir>` reduces the renders by 5 to **32 points to the metre**
   (one point = one unit of the engine; a wall's 128 units are a cell of 4 m), puts every point on a role of the theme layout
   and writes the templates. The renders are not part of the repository, the templates are.
-- **Templates.** `assets/figures/<kind>-<direction>.png`: 26 small files (largest 1.6 kB, 24.0 kB together), 8 bit paletted
+- **Templates.** `assets/figures/<kind>-<direction>.png`: 26 small files (largest 2.0 kB, 35.9 kB together; before the strips of the fight 1.6 kB and 24.0 kB), 8 bit paletted
   PNG cut to the figure's box. A template holds the palette INDICES of the theme layout (`theme_art.py`), not colours, so it is
   the same file for every theme; the PNG's own palette only shows it in the colours of `wueste`. Value 0 is transparent, value
   v + 1 is the index v. The private chunk `cORg` holds the origin (left and top offset of the Doom picture). Direction 0: the
   figure faces the viewer; 1 turns towards the viewer's right, and so on counter-clockwise seen from above. Engine rotation n
   (1..8) is direction -(n - 1) mod 8. A figure uses only the navy and the keys `t0`, `t1`, `y0`, `y1` of the roles (the x
-  keys of a role are hazed earlier than a sprite's light is). **A kind with several looks** (the bird has four: `FRAMES` in
+  keys of a role are hazed earlier than a sprite's light is). **A kind with several looks** (the bird has five, the marauder ten: `FRAMES` in
   `tools/figures.py`) is still one file a direction: the looks stand side by side in one strip, their origin rows on one line, and
   the private chunk `cFRM` holds for each look its first column, width, height, left and top offset (`figures.read_frames`,
-  `write_strip`; `read_template` gives the first look). The strip of a direction keeps the name `bird-<direction>.png`.
-- **Sprites.** `TROOA1`..`A8` (marauder), `BOSSA1`..`A8` (monster), `HEADA1`..`D8` (bird: A glide, B wings up, C wings down, D
-  perched), `POL5A0` (corpse), `BPAKA0` (loot); 50 lumps, 137.6 kB. A theme PWAD grows from 8,286,919 to 8,425,336 bytes (+138,417;
-  before the bird's looks: 8,378,052). Two builds are the same bytes.
+  `write_strip`; `read_template` gives the first look). The strip of a direction keeps the name `bird-<direction>.png`; the first look of every strip is the figure's
+  look from before the strips (a test compares them with the templates of that time).
+- **Sprites.** `TROOA1`..`A8` (marauder), `BOSSA1`..`A8` (monster), `TROOA1`..`J8` (marauder: A idle, B..G the six pictures of a walking cycle, H fire, I hit, J fall), `HEADA1`..`E8` (bird: A glide, B wings up,
+  C wings down, D perched, E attack), `POL5A0` (corpse), `BPAKA0` (loot) and the three small sprites of a shot `PUFFA0`, `PUFFB0`
+  (the muzzle flash, two pictures), `PUFFC0` (the point the trace takes its colour from), made in `tools/figures.py` (`fight_lumps`), no
+  template file; 133 lumps, 284.0 kB. A theme PWAD grows from 8,286,919 to 8,425,336 bytes (+138,417; before the bird's looks:
+  8,378,052) and now to 8,573,104 (+147,768 for the fight). Two builds are the same bytes.
 - **Sizes** (measured on the renders, outline included; origin at the feet): monster 3.66 m (about 3.7 m) high, 2.55 m wide from the front
   (2.9 m at an angle), 2.75 m deep: 117 x 82 points; marauder 64 points (2.0 m); bird 3.04 m of wing span, 1.27 m high, 98 x 40 points
   (glide; wings up 58 points high, wings down 40, perched 42 high and 35 to 69 wide), its origin at its lowest point, so with the
@@ -455,14 +461,20 @@ needs neither Blender nor any picture outside this repository. Without a theme t
   `wueste`): the navy is not hazed at any distance, `y1` not up to 80 m, the tops `t*` and the `own` tone from about 24 m (one
   step to the horizon colour). A far monster is therefore a dark body with a hazed rim.
 - **Make anew.** Render the models (picture folders `marauder`, `monster`, `bird`, `corpse`, `loot` with `idle_dir0..7.png`,
-  `glide_dir0..7.png`, `flap_a_dir0..7.png`, `flap_b_dir0..7.png` and `sit_dir0..7.png` for the bird, `idle_dir0.png` for the corpse and
+  `walk_0_dir0..7.png` .. `walk_5_dir0..7.png`, `fire_dir0..7.png`, `hit_dir0..7.png` and `fall_dir0..7.png` for the marauder,
+  `glide_dir0..7.png`, `flap_a_dir0..7.png`, `flap_b_dir0..7.png`, `sit_dir0..7.png` and `attack_dir0..7.png` for the bird, `idle_dir0.png` for the corpse and
   the loot), then
   `python3 tools/make_figures.py <picture-dir>` and commit the templates. The colour tables of the render colours are at the
   top of `tools/make_figures.py`.
 - **Licence.** The figure pictures (the models, the renders and the templates in `assets/figures/`) are own work of the
   project and under the licence of this repository, GPL-2.0-or-later, like the pictures `tools/theme_art.py` draws.
   No third-party picture is used.
-- **Not done.** The marauder and the monster do not walk: one picture per direction ("Flying and perching" says what walking needs).
+- **Not done.** The monster does not walk: one picture per direction. The marauder's `fall` look is in the strip and not shown yet
+  (it needs the height from the stream).
+- **Source art, found with the walking cycle.** In the six renders `walk_0..5` only three pictures differ after the reduction by 5:
+  `walk_0` and `walk_3` are the idle picture, `walk_1` equals `walk_2` and `walk_4` equals `walk_5` (on the renders of 512 x 512: the first two equal the idle render point for point, the others
+  each pair has the same number of points differing from it and is one template after the reduction). The cycle therefore shows idle, step, step, idle, other step, other step; it reads as a walk, with every
+  picture held 5 or 10 steps. A render script that makes six different poses would make the cycle livelier without a change in the program.
 - **Cost.** 20 figures in view, 672 x 324, 400 pictures, 3 runs: 4.98 ms before (theme with the IWAD's sprites) and 4.19 ms after
   per picture; 0.94 ms without a theme.
 - Tests: `python3 -m unittest tests.test_figures tests.test_flight`.
@@ -509,7 +521,7 @@ capability word.
 | flying (every bird moves in every picture) | 4.35 | 4.36 |
 | no bird | 4.25 | 4.07 |
 
-- **Walking later.** The marauder and the monster could walk with the same means: more looks in the strip of the kind (a step
+- **Walking later (done for the marauder, "Walking and fighting"; the rest is the monster's).** The marauder and the monster could walk with the same means: more looks in the strip of the kind (a step
   left, a step right, `FRAMES` in `tools/figures.py` and the strip writer need no change), a `MOTION_WALKER` in the table whose look
   is chosen from the distance moved (the state has the last position; a step per unit of path, not per second, so a walker that
   moves slowly steps slowly) and which stands in the idle look (A) after the same hold, and a height of 0. What is missing is the
@@ -517,6 +529,84 @@ capability word.
   of `tools/make_figures.py` which already cover the figure. What a new line from the bridge could do better: a `thing` line has
   the position of the moment, so a bird that glides slowly and a bird that is waiting for the next report look alike; a flag
   or the speed in the line would end the 0.8 s guess (and let a hovering bird, if there ever is one, hover).
+
+## Walking and fighting
+
+A marauder that moves walks; a marauder or a bird that fires shows it; a trace and a muzzle flash show where a shot went. The word is
+`fight` (capability, "Capabilities"); the lines are `shot` and `hit`. All of it needs a theme with the new strips ("Own figures"): without a theme,
+or with a theme made before them, the lines are accepted and nothing of the fight is seen (the pictures are the old ones). A program built
+with `make -f Makefile.headless NO_FIGHT=1` (`-DPOV_NO_FIGHT`, binary `cosmergon-pov-headless-nofight`, `capabilities-nofight` without the
+word) has none of it: no walking, no pose, `shot` and `hit` are unknown lines (rejected, counted); its pictures are those of the build before,
+byte for byte (`tests/test_fight.py`, `Without`). **That is the hard rule: without the word, the old pictures.**
+
+| Line | Meaning | Limits |
+|---|---|---|
+| `shot <id> <angle>` | the thing `id` fires along `angle` (degrees, 0 = east, counter-clockwise, as for `thing`) | id 0..255 of a thing that was placed and not removed (else the line is rejected); angle within +-1,000,000 |
+| `hit <id>` | the thing `id` is hit | id as above |
+
+A line with a missing or extra field, an id that is no integer 0..255 or names no thing, an angle that is no number or outside the limit, or a
+word in capitals is rejected as a whole, counted, and changes nothing (as every line, "Lines").
+
+- **Walking** needs no line. A marauder is *moving* in the step a `thing` line changes its x or y, and *standing* when its position did not
+  change for `POV_WALK_HOLD_STEPS` = 14 steps (0.4 s: two lines of the slowest writer, 5 a second; a bird takes 28 because it hovers). A
+  moving marauder shows the six pictures of the walking cycle (looks B..G of the strip), each held `POV_WALK_BEAT_STEPS` = 5 steps (143 ms),
+  so one cycle is 30 steps (0.86 s); a standing one the idle look (A). A marauder seen first stands. The beat of a marauder starts at an
+  offset of 3 steps times its id, so a group does not step in unison. **Why 5 steps:** the clock is the steps of "Rise and sink" (35 a
+  second), the program does not know a speed (a `thing` line is a position), so the cadence is that of a stride, not of a distance: a
+  figure of 2 m walks at about 1.6 m/s with 0.7 m between the feet, a cycle (two steps) is 1.4 m in 0.86 s, a picture 143 ms.
+  A walker that is faster or slower than that skates a little or hardly moves its feet; a distance-based stride would need a speed from the
+  stream, which the lines do not carry (the same reason the bird's flight is guessed from the position, "Flying and perching").
+- **Fire.** `shot` on a marauder: the look H (fire) for `POV_FIRE_STEPS` = 11 steps (300 ms; 10.5 rounded) from the next picture, over
+  walking and standing. On a bird: the fifth look, E (attack), for the same time, with the wing beat of the air kept: the bird still moves
+  in height. No flash, no trace. On a monster: no pose (it has none). On loot and corpse: nothing.
+- **Hit.** `hit` on a marauder: the look I for `POV_HIT_STEPS` = 9 steps (250 ms; 8.75 rounded). The last of `shot` and `hit` decides the
+  pose, each running its own time from its line. Bird and monster: nothing new. The look J (fall) is in the strip and not used yet.
+- **Muzzle flash.** A marauder's shot only: two pictures of 2 x 2 units (6 cm), the bright and the dim tone of the role `own` (the
+  theme's palette: bright in every theme), each 2 steps (4 steps, 114 ms), at the muzzle: 20 units in front of the marauder's origin along the
+  angle, 40 units over its floor (the eye is 41). A sprite of the theme (`PUFFA0`, `PUFFB0`).
+- **Trace.** Of every shot of a marauder and a monster (muzzle for the monster: 30 units ahead, 60 over the floor): a line one point wide of
+  the picture, the tone of `PUFFC0` (`own`, bright), seen for `POV_TRACE_STEPS` = 4 steps (120 ms rounded down: 114 ms). It runs along the
+  angle at the height of the muzzle up to `POV_TRACE_RANGE` = 384 units (12 m) or up to the last point, tested every 2 units, whose floor is not higher than
+  the muzzle: a wall (64 units), a cell (128) and a tower (147) stop it, the empty ground and a hole do not. The muzzle and the end are taken when
+  the line comes; a marauder that moves afterwards does not move them.
+  **How it is drawn, and why:** Doom has no depth buffer; a sprite is clipped against the walls by the column of the nearest wall segment in
+  front of it. The trace is cut into pieces of at most 32 units (`POV_TRACE_PIECE`, 12 pieces make the range) and each piece is a vissprite like a
+  thing (`R_ProjectTrace`): sorted by its depth with the other sprites, clipped by `R_DrawSprite` against the walls and by the sprites in front
+  of it. It is not drawn as a sprite but as the straight line between its two projected ends (a straight line of the world is a straight line on the
+  picture), one point in every column, or the run of points in a column where the line is steeper than 45 degrees, so it is one point wide at
+  every distance. Small point sprites in a row would be as thick as the point is near and dotted where it is far. The line is the engine's
+  point, not the file's: at the default size (320 x 200 shown twice, 640 x 400) it is two pixels wide in the file, with `size` it is one.
+- **No outline round them.** The outline pass puts a line on the point of lower rank where two classes meet, so a bright point in a dark
+  surround would get a dark rim as thick as itself. The flash and the trace are therefore an *overlay*: drawn into a buffer (`pov_over`,
+  `r_draw.c`) with the same clipping, covered by every sprite that is drawn after them, and put on the picture after the outline pass
+  (`overlay_apply`). The overlay belongs to the viewer's own level, not to the levels seen through a hole.
+- **Limits.** At most `POV_MAX_SHOTS` = 8 shots are seen at a time; a ninth takes the place of the oldest (they last 114 ms: a writer
+  would have to send more than 70 shots a second). `MAXVISSPRITES` is 256 + 8 x 13 (`r_things.h`; "Renderer limits"). The overlay has room for
+  `POV_OVER_MAX` = 16384 points (the trace is at most the width of the picture, 1280 at the most: 8 shots 10,240); beyond that a point is not set.
+- **Live mode.** A shot makes a picture due when it starts and each time its flash picture, its trace or a pose changes or ends (a
+  signature of the shots is compared with that of the last picture, as for the bird's looks); a marauder that stands and does not shoot
+  costs no picture.
+- **Clock.** Blocking mode counts a picture as one step and the first picture after the line is the first step of the pose (age 0), live
+  mode counts the clock; the same lines and the same number of pictures give the same pictures, byte for byte.
+- **Samples and cost.** `python3 tools/measure_fight.py [--old-bin ...]` (20 marauders, three shots a picture at the most, 400 pictures, 3 runs, `work_ms`):
+  | ms a picture, 20 marauders | 672 x 324 before | 672 x 324 now | 1280 x 800 before | 1280 x 800 now |
+|---|---|---|---|---|
+| standing | 4.54 | 4.54 | 17.55 | 17.46 |
+| walking (every one moves in every picture) | 4.26 | 4.65 | 17.00 | 16.87 |
+| fighting (walking, three shots a picture) | | 4.62 | | 18.03 |
+| shots (standing, three shots a picture) | | 4.66 | | 18.88 |
+
+  The machine is noisy (the runs of one cell differ by up to 0.9 ms at 672 x 324); the shots cost about 1 ms a picture at 1280 x 800
+  (5 percent: eight traces across the picture, the flashes and the copy of the overlay), nothing that shows at 672 x 324. The
+  program takes the clock and table lookups for the looks; the overlay is a list of the points set, cleared with it.
+- **Tests.** `python3 -m unittest tests.test_fight`: without the word the old pictures (the build without it against the old build; a
+  theme without the strips; no theme), the walking cycle (the six looks in order, 5 steps each, 30 for the cycle, 14 steps to stand,
+  one phase a marauder, no walking for the others), `shot` (the look is the strip's fire look, the flash two pictures of at most two units,
+  the trace one point wide without a gap to the edge of the picture and gone after 120 ms, a wall stops it, a wall or a sprite in front hides it,
+  the angle, the bird's attack, the monster's trace only, loot and corpse nothing), `hit` (the look, 250 ms, the last line decides), the wrong lines (rejected,
+  counted, nothing changes), 400 random shots, and live mode (pictures while a shot is seen, none after). Which look is shown is proved
+  with themes whose strips are written in another order, not with the program's own table. `tests/test_control.py` has the lines in its
+  bad lines and in the 20,000 random valid ones, `tests/test_kinds.py` the probe of the word.
 
 ## The sky (package P7)
 

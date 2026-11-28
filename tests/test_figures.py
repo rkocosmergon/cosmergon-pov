@@ -35,8 +35,9 @@ SCALE = 320 / 384
 # the indices a figure may use: the navy, and the tops and the y side of each role (the x keys haze earlier than a
 # sprite's light does, the ground and the sky are not for a figure)
 ALLOWED = {art.I_OUTLINE} | {art.I_ROLE[r][k] for r in art.ROLES for k in ("t0", "t1", "y0", "y1")}
-EXPECTED_NAMES = sorted(["TROOA%d" % n for n in range(1, 9)] + ["BOSSA%d" % n for n in range(1, 9)]
-                        + ["HEAD%s%d" % (letter, n) for letter in "ABCD" for n in range(1, 9)] + ["POL5A0", "BPAKA0"])
+EXPECTED_NAMES = sorted(["TROO%s%d" % (letter, n) for letter in "ABCDEFGHIJ" for n in range(1, 9)] + ["BOSSA%d" % n for n in range(1, 9)]
+                        + ["HEAD%s%d" % (letter, n) for letter in "ABCDE" for n in range(1, 9)] + ["POL5A0", "BPAKA0"]
+                        + ["PUFFA0", "PUFFB0", "PUFFC0"])
 
 
 def setUpModule():
@@ -202,28 +203,29 @@ class Strips(unittest.TestCase):
             figures.write_template(os.path.join(d, "one.png"), *looks[0], palette)
             self.assertEqual(figures.read_frames(os.path.join(d, "one.png")), [looks[0]], "a file of one look is a list of one")
 
-    def test_the_bird_has_four_different_looks_in_every_direction(self):
+    def test_the_bird_has_five_different_looks_in_every_direction(self):
         for direction in range(8):
             looks = self.looks(direction)
             self.assertEqual(len(looks), figures.FRAMES["bird"], direction)
-            self.assertEqual(len({(tuple(map(tuple, g)), left, top) for g, left, top in looks}), 4, direction)
-            for grid, left, top in looks:
+            self.assertEqual(len({(tuple(map(tuple, g)), left, top) for g, left, top in looks}), 5, direction)
+            for look, (grid, left, top) in enumerate(looks):
                 used = {v for line in grid for v in line if v is not None}
                 self.assertLessEqual(used, ALLOWED, direction)
                 self.assertTrue(all(any(v is not None for v in line) for line in grid), "cut to its box")
-                self.assertLessEqual(len(grid) - top, 1, "the lowest point is at the origin: the perched one stands on it")
+                if look != 4:                           # the attack lunges 3 points under the origin (the art)
+                    self.assertLessEqual(len(grid) - top, 1, "the lowest point is at the origin: the perched one stands on it")
                 self.assertLess(40 + 6 + top, 128, "in flight, the swing included, under the top of a cell")
 
     def test_the_perched_look_is_small_and_the_wings_up_look_is_the_tallest(self):
         for direction in (0, 4):                      # from the front and from the back
-            glide, up, down, perched = self.looks(direction)
+            glide, up, down, perched = self.looks(direction)[:4]
             self.assertLess(len(perched[0][0]), len(glide[0][0]) // 2, "wings folded: narrower than spread")
             self.assertGreater(len(up[0]), len(glide[0]) + 8, "wings up")
             self.assertLessEqual(len(down[0]), len(glide[0]) + 1, "wings down: not under the origin, the picture would sink into the floor")
 
-    def test_the_lumps_carry_all_four_looks_of_every_rotation(self):
+    def test_the_lumps_carry_all_five_looks_of_every_rotation(self):
         lumps = dict(make_theme.build_theme("wueste"))
-        for look, letter in enumerate("ABCD"):
+        for look, letter in enumerate("ABCDE"):
             for n in range(1, 9):
                 direction = (-(n - 1)) % 8
                 grid, left, top = self.looks(direction)[look]
@@ -239,7 +241,7 @@ class Lumps(unittest.TestCase):
             self.assertGreater(first, names.index("F_END"), "after the floors")
             self.assertEqual(sorted(names[first + 1:last]), EXPECTED_NAMES, theme)
             self.assertEqual(len(names), len(set(names)), "no name twice: " + theme)
-            self.assertFalse([n for n in names if re.match(r"TROO[B-M]", n)], "no placeholders for a death frame")
+            self.assertFalse([n for n in names if re.match(r"TROO[K-Z]", n)], "no placeholders for a death frame")
 
     def test_a_picture_lump_is_wellformed_and_uses_the_allowed_indices(self):
         checked = 0
@@ -247,12 +249,13 @@ class Lumps(unittest.TestCase):
             if name in EXPECTED_NAMES:
                 checked += 1
                 width, height, _left, top, columns = parse_patch(data)
-                self.assertTrue(8 <= width <= 128 and 8 <= height <= 128, name)
+                small = name.startswith("PUFF")        # the flash and the point of a shot: 2 x 2 and 1 x 1 units
+                self.assertTrue(small or (8 <= width <= 128 and 8 <= height <= 128), name)
                 self.assertEqual(len(columns), width)
                 values = {v for posts in columns for _f, run in posts for v in run}
                 self.assertLessEqual(values, ALLOWED, name)
                 self.assertTrue(any(posts for posts in columns))
-                self.assertGreater(top, 0)
+                self.assertGreater(top, -1 if name == "PUFFC0" else 0)
         self.assertEqual(checked, len(EXPECTED_NAMES))
 
     def test_the_rotations_are_the_directions_mirrored_round(self):

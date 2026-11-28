@@ -108,6 +108,8 @@ class Capabilities(unittest.TestCase):
         "hole": "cell 3 3 hole\nrow 4 H" + "." * 47 + "\n",
         "below": ("below 1 row 3 H" + "." * 47 + "\nbelow 1 cell 3 4 hole\nbelow 16 thing 255 monster 5 5 0\nbelow 2 gone 255\n"
                   "below 16 clear\n"),
+        "fight": ("thing 1 marauder 5 5 0\nthing 2 bird 6 5 0\nthing 3 monster 7 5 0\nshot 1 90\nshot 2 0\nshot 3 -45\nhit 1\nhit 2\n"
+                  "hit 3\n"),
         "kinds": "thing 1 monster 5 5 0\nthing 2 bird 6 5 0\nthing 3 corpse 7 5 0\nthing 4 marauder 8 5 0\nthing 5 loot 9 5 0\n",
     }
 

@@ -1104,3 +1104,9 @@ void R_DrawViewBorder (void)
 } 
  
  
+
+// cosmergon-pov: the overlay of a shot (r_draw.h); the size of the largest picture (i_video.h POV_MAX_W x POV_MAX_H)
+unsigned short pov_over[POV_MAX_W * POV_MAX_H];
+int pov_over_list[POV_OVER_MAX];
+int pov_over_n = 0;
+int pov_over_on = 0;

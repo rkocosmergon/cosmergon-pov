@@ -276,6 +276,10 @@ typedef struct mobj_s
 
     // Thing being chased/attacked for tracers.
     struct mobj_s*	tracer;	
+
+    // cosmergon-pov (COSMERGON.md, "Falling"): 0 as always; 1 the feet are under the floor of a hole cell; 2 under the floor of a
+    // cell that is no hole (the floor hides the thing: it is not drawn)
+    int			pov_sub;
     
 } mobj_t;
 

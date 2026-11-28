@@ -45,6 +45,15 @@ else
 CAPS=capabilities
 endif
 
+# make -f Makefile.headless NO_FALL=1 builds a program without the height of the feet (`cam` and `thing` take no z; the word `fall` is
+# not in its capabilities; own build directory and binary).
+ifeq ($(NO_FALL),1)
+CFLAGS+=-DPOV_NO_FALL
+OBJDIR:=$(OBJDIR)-nofall
+OUTPUT:=$(OUTPUT)-nofall
+CAPS:=$(CAPS)-nofall
+endif
+
 include pov_sources.mk
 SRC_DOOM = $(POV_CORE) doomgeneric_headless.o
 OBJS += $(addprefix $(OBJDIR)/, $(SRC_DOOM))
@@ -55,7 +64,7 @@ all: $(OUTPUT) $(CAPS)
 
 clean:
 	rm -rf $(OBJDIR)
-	rm -f $(OUTPUT) capabilities capabilities-nofight
+	rm -f $(OUTPUT) capabilities capabilities-nofight capabilities-nofall
 
 # The words of the control lines this build accepts, next to the program: a bridge sends a newer line only
 # when its word is listed (COSMERGON.md, "Capabilities"). tests/test_kinds.py holds the file and the code together.
@@ -66,6 +75,14 @@ capabilities: pov_capabilities.txt
 capabilities-nofight: pov_capabilities.txt
 	@echo [Writing $@]
 	$(VB)grep -v '^fight$$' pov_capabilities.txt > $@
+
+capabilities-nofall: pov_capabilities.txt
+	@echo [Writing $@]
+	$(VB)grep -v '^fall$$' pov_capabilities.txt > $@
+
+capabilities-nofight-nofall: pov_capabilities.txt
+	@echo [Writing $@]
+	$(VB)grep -v '^fight$$' pov_capabilities.txt | grep -v '^fall$$' > $@
 
 $(OUTPUT): $(OBJS)
 	@echo [Linking $@]

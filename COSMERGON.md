@@ -147,11 +147,11 @@ corner; angles in degrees, 0 = east, counter-clockwise.
 |---|---|---|
 | `cell <x> <y> <kind>` | kind of one cell: `empty`, `cell`, `wall`, `tower`, `own` (capability `own`), with the capability `ring` the kinds of the field's rim `ring`, `alcove`, `shaftlo`, `shafthi` ("The field's rim"), and with the capability `hole` the kind `hole` ("Holes and the levels below") | x, y integers 0..47 |
 | `row <y> <48 characters>` | a whole row, west to east: `.` empty, `#` cell, `=` wall, `T` tower, `O` own, and with the capability `ring` `R` ring, `K` alcove, `P` shaftlo, `Q` shafthi, and with the capability `hole` `H` hole | exactly 48 characters |
-| `thing <id> <kind> <x> <y> <angle>` | places or moves a thing: `marauder`, `loot`, and with the capability `kinds` `monster`, `bird`, `corpse` ("Thing kinds") | id 0..255; 0 <= x, y < 48; angle within +-1,000,000 |
+| `thing <id> <kind> <x> <y> <angle> [<z>]` | places or moves a thing: `marauder`, `loot`, and with the capability `kinds` `monster`, `bird`, `corpse` ("Thing kinds"); with the capability `fall` a sixth number, the height of its feet over the floor ("Falling") | id 0..255; 0 <= x, y < 48; angle within +-1,000,000; z integer -2048..128 |
 | `gone <id>` | removes a thing (unknown id: nothing happens) | id 0..255 |
 | `shot <id> <angle>` | the thing fires along the angle (a marauder: 300 ms of its fire look, a muzzle flash and a trace; a bird: 300 ms of its attack; a monster: the trace only); capability `fight` ("Walking and fighting") | id of a thing that was placed (else rejected), angle as for `thing` |
 | `hit <id>` | the thing is hit (a marauder: 250 ms of its hit look; the others show nothing new); capability `fight` | id of a thing that was placed (else rejected) |
-| `cam <x> <y> <angle>` | camera; the eye is 41 units above the floor of the cell it stands in | as `thing` |
+| `cam <x> <y> <angle> [<z>]` | camera; the eye is 41 units above the floor of the cell it stands in; with the capability `fall` a fourth number, the height of the feet, the eye stands 41 over them ("Falling") | as `thing`; z integer -128..128 |
 | `light <level>` | light level of all sectors | 0..255 |
 | `next [n]` | draw n frames (default 1) with the state reached so far | 1..1,000,000 |
 | `size <w> <h>` | picture size in points for the next frames, shown 1 : 1 (see "Picture size") | w integer 160..1280, h integer 100..800 |
@@ -235,6 +235,7 @@ The file `capabilities` next to the program (built by `make -f Makefile.headless
 | `hole` | the cell kind `hole`, the row character `H` ("Holes and the levels below") |
 | `below` | `below <k> row`, `below <k> cell`, `below <k> thing`, `below <k> gone`, `below <k> clear` ("Holes and the levels below") |
 | `fight` | `shot <id> <angle>`, `hit <id>`; the marauder's walking cycle needs no line but belongs to the word ("Walking and fighting") |
+| `fall` | the optional last number of `cam` and `thing`, the height of the feet ("Falling") |
 
 **A bridge sends the lines of a word only when the word is in that file** (a missing file: none of them). An older program
 rejects such a line as a whole (counted, harmless), but the picture would lack what the line means. `tests/test_kinds.py` holds
@@ -608,6 +609,35 @@ word in capitals is rejected as a whole, counted, and changes nothing (as every 
   counted, nothing changes), 400 random shots, and live mode (pictures while a shot is seen, none after). Which look is shown is proved
   with themes whose strips are written in another order, not with the program's own table. `tests/test_control.py` has the lines in its
   bad lines and in the 20,000 random valid ones, `tests/test_kinds.py` the probe of the word.
+
+## Falling
+
+A thing and the camera can stand above or sink below the floor of their cell. The word is `fall` (capability); the lines are `cam <x> <y> <angle> <z>`
+and `thing <id> <kind> <x> <y> <angle> <z>`, z an integer in units (32 to the metre, a storey 128), the height of the **feet** over the floor of
+the shown level: `cam` -128..128, `thing` -2048..128. Without z the feet stand on the floor as before. A program built with
+`make -f Makefile.headless NO_FALL=1` (`-DPOV_NO_FALL`, binary `cosmergon-pov-headless-nofall`, `capabilities-nofall`) takes no z: such a line
+is rejected as a whole and counted. Lines without z give pictures byte for byte those of the build before (`tests/test_fall.py`, `Without`;
+reference `out/old/pov-before-fall`).
+
+- **The camera**: the eye stands 41 units over the feet, so z = 0 is the eye of a camera without z. The program keeps the eye at least one unit
+  over the floor (the bridge changes the shown level before the eye gets under it; this is a guard outside the contract).
+- **Gliding**: a new z is reached linearly 14 steps (0.4 s) after the line, from the height shown at that moment (a continuous fall stays steady, and
+  the picture is never more than 0.4 s behind the last line; the floor of a shaft glides 1.2 s, smoothstep, "The field's rim"). A thing seen for the first time
+  stands at its z. When a `world` line names another field (the shown level changed) the next `cam` sets the height at once.
+- **The fall look**: a marauder whose z in a line is lower than in its last line shows the strip's tenth picture (`fall`) until 14 steps after that
+  line (the rule "stands" of walking, and it beats fire, hit and walking). Monster, bird, loot and corpse only sink. Needs a theme with the strip of ten.
+- **Under the floor**: a thing whose feet are under the floor of a **hole** is seen through the hole: its parts above the line where the floor stands at its
+  depth are drawn as always, the parts under it only on the points of the hole (`pov_sub_column`, r_things.c), so the rim hides what lies under the floor around
+  the hole, and what is drawn clears the hole's points for the levels below (it stands in front of them). Under the floor of any other cell the thing is
+  not drawn. A `below k thing` has no z: it stands on the floor of its level.
+- **Not done**: a thing deeper than the next level's floor is not cut by that floor (the bridge changes a falling thing to `below` when it lands); the
+  sunk thing is ordered by distance with the other sprites, so a sprite farther away that stands on the rim's far side is drawn first and may have cleared
+  hole points the nearer sunk thing would have used (not seen with one thing in a hole).
+- **Measured** (1280 x 800, theme `wueste`, 20 marauders, ms a picture, 400 pictures, mean of 3 runs): the same scene (the camera swings, every marauder moves a hair) without z lines 4.17 ms at 672 x 324 and 16.82 ms at 1280 x 800 (the build before: 4.18 and 16.85); the camera and all 20 marauders sinking in every picture (z lines, no hole) 4.23 and 16.91 (0.4 percent); 20 marauders sunk in an 7 x 7 hole 4.06 and 16.35 (the hole's fill is cheaper than the floor it replaces). A falling camera costs nothing the engine does not do for any camera; a sunk thing costs the mask test of its columns. Taken with a one-off script on the lines of `tools/measure_fight.py` (no new tool).
+- **Tests**: `python3 -m unittest tests.test_fall`: z = 0 is no z, the wall seen from a lower and a higher eye, the glide (14 steps, monotone, from the height shown),
+  the field change, the fall look and its 14 steps (proved with a theme whose strip starts with the fall look), a thing that does not sink does not fall, the
+  glide of a thing, a thing in a hole seen and one deep under it hidden by the rim, one on the hole as before, the levels below behind it, a thing under a floor that is no
+  hole hidden, the rejected lines, the program without the word, the byte-equal pictures without z.
 
 ## The sky (package P7)
 

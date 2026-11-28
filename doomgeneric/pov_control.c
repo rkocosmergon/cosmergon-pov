@@ -217,6 +217,19 @@ enum { LOOK_GLIDE = 0, LOOK_UP = 1, LOOK_DOWN = 2, LOOK_PERCHED = 3, LOOKS = 4 }
 #define POV_FIGHT_ON 1
 #endif
 #define POV_MS_STEPS(ms)   (((ms) * POV_STEPS_PER_SEC + 500) / 1000)
+// Falling (COSMERGON.md, "Falling"). Built with -DPOV_NO_FALL the program has no height of the feet: `cam` and `thing` take no z, and
+// the capabilities file lacks the word `fall` (Makefile.headless NO_FALL=1).
+#ifdef POV_NO_FALL
+#define POV_FALL_ON 0
+#else
+#define POV_FALL_ON 1
+#endif
+#define POV_FALL_GLIDE_STEPS POV_MS_STEPS(400)   // a height is reached 0.4 s after the line that names it (linear, so a steady fall stays steady)
+#define POV_FALL_LOOK_STEPS  POV_WALK_HOLD_STEPS // the fall look ends this long after the last lowering (the rule "stands" of the walk)
+#define POV_Z_CAM_MIN   (-128)          // `cam`: the feet over the floor of the shown level, units
+#define POV_Z_CAM_MAX   128
+#define POV_Z_THING_MIN (-2048)         // `thing`
+#define POV_Z_THING_MAX 128
 // The marauder's looks (frames of its sprite, a theme with the strip of ten brings all): A idle, B..G the walking cycle, H fire,
 // I hit, J fall (shown later, with the height from the stream). The bird's fifth look is its strike.
 enum { WALK_LOOKS = 6, LOOK_WALK0 = 1, LOOK_FIRE = 7, LOOK_HIT = 8, LOOK_FALL = 9, MARAUDER_LOOKS = 10, LOOK_ATTACK = 4, BIRD_LOOKS = 5 };
@@ -249,10 +262,31 @@ typedef struct
     unsigned long air_step;
     int           shown_look;           // what the last drawn frame showed (live mode: is a new frame due?)
     int           shown_lift;
+    fixed_t       z_from, z_to;         // the height of the feet over the floor (`thing` z): the glide from z_from at z_t0 to z_to
+    unsigned long z_t0;
+    unsigned long fall_until;           // the fall look is shown while the step is below this
+    fixed_t       shown_z;
     mobj_t        mo;
 } pov_thing_t;
 
 static pov_thing_t s_things[POVC_MAX_THINGS];
+
+// The camera's feet over the floor (`cam` z), glided like a thing's. s_cam_hold: the shown level changed (`world`), the next
+// height stands at once.
+static fixed_t s_cam_from = 0, s_cam_to = 0, s_cam_shown = 0;
+static unsigned long s_cam_t0 = 0;
+static int s_cam_hold = 0;
+static int s_world_at[4] = { 0, 0, 0, 0 };
+
+// A height at the clock: linear from `from` at t0 to `to` after POV_FALL_GLIDE_STEPS.
+static fixed_t z_glide(fixed_t from, fixed_t to, unsigned long t0, unsigned long step)
+{
+    const long long n = POV_FALL_GLIDE_STEPS;
+    const unsigned long k_raw = step - t0;
+    const long long k = k_raw > (unsigned long)n ? n : (long long)k_raw;
+
+    return (fixed_t)(from + ((long long)to - from) * k / n);
+}
 
 // The levels below the viewer's (lines `below <k> ...`, k = 1 directly below). Index 0 is not used. A level is `known` once a
 // line other than `clear` was accepted for it; the passes of "Holes and the levels below" draw known levels only.
@@ -1130,22 +1164,27 @@ static void thing_look(const pov_thing_t *t, unsigned long step, int *look, int 
             *look = LOOK_ATTACK;
         }
     }
-    else if (POV_FIGHT_ON && s_theme_on && s_thing_kind[kind].motion == MOTION_WALKER && sprites[s_thing_kind[kind].sprite].numframes >= MARAUDER_LOOKS)
+    else if ((POV_FIGHT_ON || POV_FALL_ON) && s_theme_on && s_thing_kind[kind].motion == MOTION_WALKER && sprites[s_thing_kind[kind].sprite].numframes >= MARAUDER_LOOKS)
     {
-        if (step < t->pose_until && t->pose != POSE_NONE)
+        if (POV_FALL_ON && step < t->fall_until)
+        {
+            *look = LOOK_FALL;
+        }
+        else if (POV_FIGHT_ON && step < t->pose_until && t->pose != POSE_NONE)
         {
             *look = t->pose == POSE_SHOT ? LOOK_FIRE : LOOK_HIT;
         }
-        else if (step - t->moved_step < POV_WALK_HOLD_STEPS)
+        else if (POV_FIGHT_ON && step - t->moved_step < POV_WALK_HOLD_STEPS)
         {
             *look = LOOK_WALK0 + (int)(((step + t->seed * 3u) / POV_WALK_BEAT_STEPS) % WALK_LOOKS);
         }
     }
 }
 
-static void thing_place(int id, int kind, fixed_t x, fixed_t y, angle_t angle)
+static void thing_place(int id, int kind, fixed_t x, fixed_t y, angle_t angle, int z)
 {
     pov_thing_t *t = &s_things[id];
+    const fixed_t zt = (fixed_t)z * FRACUNIT;
 
     if (!t->used || t->kind != kind)
     {
@@ -1155,9 +1194,22 @@ static void thing_place(int id, int kind, fixed_t x, fixed_t y, angle_t angle)
         t->air_step = s_step;
         t->pose = POSE_NONE;
         t->pose_until = 0;
+        t->z_from = t->z_to = zt;           // seen for the first time: it is where it says, no glide
+        t->z_t0 = s_step;
+        t->fall_until = 0;
     }
     else
     {
+        if (POV_FALL_ON && zt != t->z_to)
+        {
+            t->z_from = z_glide(t->z_from, t->z_to, t->z_t0, s_step);
+            t->z_to = zt;
+            t->z_t0 = s_step;
+            if (zt < t->z_from)
+            {
+                t->fall_until = fight_now() + POV_FALL_LOOK_STEPS;   // lower than before: it falls
+            }
+        }
         t->air = thing_air(t, s_step);
         t->air_step = s_step;
         if (x != t->moved_x || y != t->moved_y)
@@ -1184,9 +1236,19 @@ static void thing_place(int id, int kind, fixed_t x, fixed_t y, angle_t angle)
     s_dirty = 1;
 }
 
-static void camera_place(fixed_t x, fixed_t y, angle_t angle)
+static void camera_place(fixed_t x, fixed_t y, angle_t angle, int z)
 {
     mobj_t *mo = players[consoleplayer].mo;
+    const fixed_t zt = (fixed_t)z * FRACUNIT;
+
+    if (POV_FALL_ON && (zt != s_cam_to || s_cam_hold))
+    {
+        // a new level shown (s_cam_hold): the height stands at once; else the camera glides from where it is
+        s_cam_from = s_cam_hold ? zt : z_glide(s_cam_from, s_cam_to, s_cam_t0, s_step);
+        s_cam_to = zt;
+        s_cam_t0 = s_step;
+    }
+    s_cam_hold = 0;
 
     P_UnsetThingPosition(mo);
     mo->x = x;
@@ -1206,6 +1268,14 @@ static int things_changed(void)
         const pov_thing_t *t = &s_things[i];
         int look, lift;
 
+        if (t->used && POV_FALL_ON)
+        {
+            thing_look(t, s_step, &look, &lift);
+            if (look != t->shown_look || z_glide(t->z_from, t->z_to, t->z_t0, s_step) != t->shown_z)
+            {
+                return 1;
+            }
+        }
         if (t->used && s_thing_kind[t->kind].motion != MOTION_NONE && (POV_FIGHT_ON || s_thing_kind[t->kind].motion == MOTION_FLIER))
         {
             thing_look(t, s_step, &look, &lift);
@@ -1222,6 +1292,10 @@ static int things_changed(void)
                 return 1;
             }
         }
+    }
+    if (POV_FALL_ON && z_glide(s_cam_from, s_cam_to, s_cam_t0, s_step) != s_cam_shown)
+    {
+        return 1;
     }
     return shots_signature(s_step) != s_shots_shown;
 }
@@ -1246,10 +1320,28 @@ static void commit(void)
             t->shown_lift = lift;
             t->mo.frame = s_thing_kind[t->kind].frame + look;
             t->mo.z = t->mo.subsector->sector->floorheight + lift * FRACUNIT;
+            if (POV_FALL_ON)
+            {
+                const fixed_t above = lift * FRACUNIT + z_glide(t->z_from, t->z_to, t->z_t0, s_step);
+
+                t->shown_z = z_glide(t->z_from, t->z_to, t->z_t0, s_step);
+                t->mo.z += t->shown_z;
+                // the feet under the floor: in a hole the thing is drawn under the rim's line of sight, elsewhere the floor hides it
+                t->mo.pov_sub = above >= 0 ? 0 : s_kind_of[t->mo.subsector->sector - sectors] == K_HOLE ? 1 : 2;
+            }
         }
     }
     p->mo->z = p->mo->subsector->sector->floorheight;
     p->viewz = p->mo->z + POV_EYE * FRACUNIT;
+    if (POV_FALL_ON)
+    {
+        s_cam_shown = z_glide(s_cam_from, s_cam_to, s_cam_t0, s_step);
+        p->viewz += s_cam_shown;
+        if (p->viewz < p->mo->z + FRACUNIT)
+        {
+            p->viewz = p->mo->z + FRACUNIT;     // outside the contract (the eye is over the floor): never under it
+        }
+    }
     s_shots_shown = shots_signature(s_step);
 }
 
@@ -1264,6 +1356,7 @@ typedef struct
     int    a, b;                       // cell x/y, row y, id, light, next n
     int    kind;
     int    lvl;                        // below: the level, 1..POVC_BELOW_MAX
+    int    z;                          // cam, thing: the height of the feet over the floor (units, "Falling")
     int    w[4];                       // world: cube x, y, z, level; cube: x, y, z, dim
     double x, y, angle;
     unsigned char row[POVC_GRID];
@@ -1671,11 +1764,12 @@ static const char *parse_line(const unsigned char *line, size_t len, command_t *
     {
         int k;
 
-        if (ntok != 6)
+        if (ntok != 6 && !(POV_FALL_ON && ntok == 7))
         {
             return "thing needs <id> <kind> <x> <y> <angle>";
         }
         c->op = OP_THING;
+        c->z = 0;
         if (!parse_int(tok[1], 0, POVC_MAX_THINGS - 1, &c->a))
         {
             return "id must be an integer 0..255";
@@ -1696,6 +1790,10 @@ static const char *parse_line(const unsigned char *line, size_t len, command_t *
             || (err = parse_angle(tok[5], &c->angle)) != NULL)
         {
             return err;
+        }
+        if (ntok == 7 && !parse_int(tok[6], POV_Z_THING_MIN, POV_Z_THING_MAX, &c->z))
+        {
+            return "the height of a thing's feet must be an integer -2048..128 (units)";
         }
         return NULL;
     }
@@ -1740,15 +1838,20 @@ static const char *parse_line(const unsigned char *line, size_t len, command_t *
     }
     if (strcmp(tok[0], "cam") == 0)
     {
-        if (ntok != 4)
+        if (ntok != 4 && !(POV_FALL_ON && ntok == 5))
         {
             return "cam needs <x> <y> <angle>";
         }
         c->op = OP_CAM;
+        c->z = 0;
         if ((err = parse_pos(tok[1], &c->x)) != NULL || (err = parse_pos(tok[2], &c->y)) != NULL
             || (err = parse_angle(tok[3], &c->angle)) != NULL)
         {
             return err;
+        }
+        if (ntok == 5 && !parse_int(tok[4], POV_Z_CAM_MIN, POV_Z_CAM_MAX, &c->z))
+        {
+            return "the height of the camera's feet must be an integer -128..128 (units)";
         }
         return NULL;
     }
@@ -1891,7 +1994,7 @@ static void apply(const command_t *c)
         }
         break;
     case OP_THING:
-        thing_place(c->a, c->kind, to_fixed_world(c->x), to_fixed_world(c->y), to_bam(c->angle));
+        thing_place(c->a, c->kind, to_fixed_world(c->x), to_fixed_world(c->y), to_bam(c->angle), c->z);
         break;
     case OP_GONE:
         if (s_things[c->a].used)
@@ -1935,7 +2038,7 @@ static void apply(const command_t *c)
         break;
     }
     case OP_CAM:
-        camera_place(to_fixed_world(c->x), to_fixed_world(c->y), to_bam(c->angle));
+        camera_place(to_fixed_world(c->x), to_fixed_world(c->y), to_bam(c->angle), c->z);
         break;
     case OP_LIGHT:
         for (i = 0; i < numsectors; i++)
@@ -1997,6 +2100,12 @@ static void apply(const command_t *c)
         break;
     case OP_WORLD:
         s_world_dim = c->b;
+        if (POV_FALL_ON && (memcmp(s_world_at, c->w, sizeof(s_world_at)) != 0))
+        {
+            // another field is shown: the camera's height there stands at once (the next `cam`)
+            memcpy(s_world_at, c->w, sizeof(s_world_at));
+            s_cam_hold = 1;
+        }
         for (i = 0; i < POVC_CELLS; i++)
         {
             cover_refresh(i);               // where the rim lies has changed: so has the back of every recess
@@ -2786,7 +2895,7 @@ static void init_world(void)
     mo->flags |= MF_NOSECTOR | MF_NOBLOCKMAP;
     mo->momx = mo->momy = mo->momz = 0;
     P_SetThingPosition(mo);
-    camera_place(to_fixed_world(POVC_GRID / 2.0 + 0.5), to_fixed_world(POVC_GRID / 2.0 + 0.5), 0);
+    camera_place(to_fixed_world(POVC_GRID / 2.0 + 0.5), to_fixed_world(POVC_GRID / 2.0 + 0.5), 0, 0);
     players[consoleplayer].extralight = 0;
     players[consoleplayer].fixedcolormap = 0;
 

@@ -401,6 +401,9 @@ typedef struct vissprite_s
     // picture but into pov_over and put on the picture after the outline pass.
     int			overlay;
     double		lx0, ly0, lx1, ly1;
+    // cosmergon-pov (COSMERGON.md, "Falling"): 1 the thing is sunk under the floor of its cell (a hole), povfloor is that floor
+    int			povsub;
+    fixed_t		povfloor;
     
 } vissprite_t;
 

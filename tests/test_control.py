@@ -467,7 +467,7 @@ def garbage_lines(count, seed=7):
 
 
 class BadInput(unittest.TestCase):
-    VALID = SCENE + "thing 3 marauder 30.5 24.5 180\ncam 24.5 24.5 20\n"
+    VALID = SCENE + "thing 3 marauder 30.5 24.5 180\ncam 24.5 24.5 20\nthing 4 loot 30.5 25.5 0 0\ncam 24.5 24.5 20 0\n"
 
     def bad_lines(self):
         long_line = "cell 27 24 " + "a" * 300
@@ -480,7 +480,13 @@ class BadInput(unittest.TestCase):
             "cell nan 2 cell", "cell NaN 2 cell", "cell 1e99 2 cell", "cell 2 1e99 cell", "cell inf 2 cell",
             "cell 0x10 2 cell", "cell 1e-400 2 cell",
             "cam 48 1 0", "cam -1 1 0", "cam 1 48 0", "cam nan 1 0", "cam 1 1 nan", "cam 1 1 1e99", "cam 1e99 1 0",
-            "cam 1 1", "cam 1 1 0 0", "cam a b c",
+            "cam 1 1", "cam a b c",
+            # the height of the feet (capability `fall`, tests/test_fall.py has more)
+            "cam 1 1 0 129", "cam 1 1 0 -129", "cam 1 1 0 1.5", "cam 1 1 0 nan", "cam 1 1 0 1e2", "cam 1 1 0 x", "cam 1 1 0 0 0",
+            "cam 1 1 0 0x1", "cam 1 1 0 99999999999999999999", "cam 1 1 nan 0",
+            "thing 1 marauder 1 1 0 129", "thing 1 marauder 1 1 0 -2049", "thing 1 marauder 1 1 0 1.5", "thing 1 loot 1 1 0 nan",
+            "thing 1 loot 1 1 0 1 1", "thing 1 loot 1 1 nan 0", "thing 256 loot 1 1 0 0", "thing 1 dragon 1 1 0 0",
+            "thing 1 loot 48 1 0 0", "below 1 thing 1 loot 1 1 0 0", "below 1 thing 1 loot 1 1 0 -5",
             "row 0 " + "." * 47, "row 0 " + "." * 49, "row 0 " + "." * 47 + "x", "row 0 " + "?" * 48,
             "row 48 " + "." * 48, "row -1 " + "." * 48, "row 0", "row 0 " + "." * 24 + " " + "." * 24,
             "thing 256 marauder 1 1 0", "thing -1 marauder 1 1 0", "thing 1 dragon 1 1 0",
@@ -690,13 +696,15 @@ class LongRandomSequence(unittest.TestCase):
                 ident = rng.randrange(256)
                 placed.add(ident)
                 lines.append("thing %d %s %r %r %r" % (ident, rng.choice(["marauder", "loot"]), pos(), pos(),
-                                                       rng.choice([0, 90, -45, 359.999, 720, rng.uniform(-1e5, 1e5)])))
+                                                       rng.choice([0, 90, -45, 359.999, 720, rng.uniform(-1e5, 1e5)]))
+                             + rng.choice(["", "", " %d" % rng.randint(-2048, 128), " %d" % rng.choice([-2048, -128, -1, 0, 1, 128])]))
             elif r < 0.65:
                 ident = rng.randrange(256)
                 placed.discard(ident)
                 lines.append("gone %d" % ident)
             elif r < 0.78:
-                lines.append("cam %r %r %r" % (pos(), pos(), rng.uniform(-720, 720)))
+                lines.append("cam %r %r %r" % (pos(), pos(), rng.uniform(-720, 720))
+                             + rng.choice(["", "", " %d" % rng.randint(-128, 128), " %d" % rng.choice([-128, -41, -1, 0, 1, 128])]))
             elif r < 0.85:
                 k = rng.randint(1, 16)
                 q = rng.random()

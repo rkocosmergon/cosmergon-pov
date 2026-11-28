@@ -338,6 +338,7 @@ vissprite_t* R_NewVisSprite (void)
     if (vissprite_p == &vissprites[MAXVISSPRITES])
 	return &overflowsprite;
     
+    vissprite_p->povsub = 0;	// cosmergon-pov
     vissprite_p++;
     return vissprite_p-1;
 }
@@ -377,6 +378,67 @@ static void R_DrawOverlayColumn (void)
     }
 }
 
+int pov_sub_row = -1;	// cosmergon-pov: -1 no sunk thing is drawn; else the first row under the floor line
+
+// cosmergon-pov: the drawing of dc_yl..dc_yh of the column, and what a sprite point covers: the overlay of a shot behind it and a
+// hole point ("Holes and the levels below").
+static void pov_column_run (void)
+{
+    colfunc ();
+    if (pov_over_on && pov_over_n > 0 && colfunc != R_DrawOverlayColumn)
+    {
+	extern int columnofs[];
+	int row;
+
+	for (row = dc_yl; row <= dc_yh; row++)
+	    pov_over[row * pov_stride + columnofs[dc_x]] = 0;
+    }
+    if (pov_hole_mask != NULL && pov_hole_hits > 0 && colfunc != R_DrawOverlayColumn)
+    {
+	extern int columnofs[];
+	int row;
+
+	for (row = dc_yl; row <= dc_yh; row++)
+	    pov_hole_mask[row * pov_stride + columnofs[dc_x]] = 0;
+    }
+}
+
+// cosmergon-pov (COSMERGON.md, "Falling"): a thing whose feet are under the floor of its cell, in a hole. The rows above the line
+// where the floor stands at the thing's depth (pov_sub_row) are drawn as always; the rows under it only where a hole point is
+// marked, so the rim of the hole hides what is under the floor around it. What is drawn clears the points.
+static void pov_sub_column (void)
+{
+    extern int columnofs[];
+    const int yl = dc_yl;
+    const int yh = dc_yh;
+    int row;
+
+    if (yl < pov_sub_row)
+    {
+	dc_yh = yh < pov_sub_row - 1 ? yh : pov_sub_row - 1;
+	pov_column_run ();
+	dc_yh = yh;
+    }
+    if (pov_hole_mask == NULL || pov_hole_hits <= 0)
+	return;
+    row = yl > pov_sub_row ? yl : pov_sub_row;
+    while (row <= yh)
+    {
+	if (pov_hole_mask[row * pov_stride + columnofs[dc_x]] == 0)
+	{
+	    row++;
+	    continue;
+	}
+	dc_yl = row;
+	while (row <= yh && pov_hole_mask[row * pov_stride + columnofs[dc_x]] != 0)
+	    row++;
+	dc_yh = row - 1;
+	pov_column_run ();
+    }
+    dc_yl = yl;
+    dc_yh = yh;
+}
+
 void R_DrawMaskedColumn (column_t* column)
 {
     int		topscreen;
@@ -408,25 +470,10 @@ void R_DrawMaskedColumn (column_t* column)
 
 	    // Drawn by either R_DrawColumn
 	    //  or (SHADOW) R_DrawFuzzColumn.
-	    colfunc ();	
-	    // cosmergon-pov: a sprite point covers the overlay of a shot behind it
-	    if (pov_over_on && pov_over_n > 0 && colfunc != R_DrawOverlayColumn)
-	    {
-		extern int columnofs[];
-		int row;
-
-		for (row = dc_yl; row <= dc_yh; row++)
-		    pov_over[row * pov_stride + columnofs[dc_x]] = 0;
-	    }
-	    // cosmergon-pov: a sprite point covers a hole point (pov_control.c, "Holes and the levels below")
-	    if (pov_hole_mask != NULL && pov_hole_hits > 0 && colfunc != R_DrawOverlayColumn)
-	    {
-		extern int columnofs[];
-		int row;
-
-		for (row = dc_yl; row <= dc_yh; row++)
-		    pov_hole_mask[row * pov_stride + columnofs[dc_x]] = 0;
-	    }
+	    if (pov_sub_row >= 0)
+		pov_sub_column ();	// cosmergon-pov: a thing sunk below its floor (COSMERGON.md, "Falling")
+	    else
+		pov_column_run ();
 	}
 	column = (column_t *)(  (byte *)column + column->length + 4);
     }
@@ -478,6 +525,13 @@ R_DrawVisSprite
     frac = vis->startfrac;
     spryscale = vis->scale;
     sprtopscreen = centeryfrac - FixedMul(dc_texturemid,spryscale);
+    if (vis->povsub == 1)
+    {
+	// cosmergon-pov: the row where the floor of the thing's cell stands at the thing's depth
+	const int64_t line = ((int64_t)centeryfrac - (int64_t)FixedMul(vis->povfloor - viewz, spryscale)) >> FRACBITS;
+
+	pov_sub_row = line < 0 ? 0 : line > viewheight ? viewheight : (int)line;
+    }
 	
     for (dc_x=vis->x1 ; dc_x<=vis->x2 ; dc_x++, frac += vis->xiscale)
     {
@@ -491,6 +545,7 @@ R_DrawVisSprite
 	R_DrawMaskedColumn (column);
     }
 
+    pov_sub_row = -1;	// cosmergon-pov
     colfunc = basecolfunc;
 }
 
@@ -542,6 +597,10 @@ void R_ProjectSprite (mobj_t* thing)
 
     // thing is behind view plane?
     if (tz < pov_minz)
+	return;
+
+    // cosmergon-pov (COSMERGON.md, "Falling"): the floor of a cell that is no hole hides a thing sunk under it
+    if (thing->pov_sub == 2)
 	return;
     
     xscale = FixedDiv(projection, tz);
@@ -603,6 +662,8 @@ void R_ProjectSprite (mobj_t* thing)
     // store information in a vissprite
     vis = R_NewVisSprite ();
     vis->overlay = 0;
+    vis->povsub = thing->pov_sub;	// cosmergon-pov
+    vis->povfloor = thing->pov_sub == 1 ? thing->subsector->sector->floorheight : 0;	// (the muzzle flash is in no sector)
     vis->mobjflags = thing->flags;
     vis->scale = xscale<<detailshift;
     vis->gx = thing->x;

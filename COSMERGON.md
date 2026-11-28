@@ -471,10 +471,11 @@ needs neither Blender nor any picture outside this repository. Without a theme t
   No third-party picture is used.
 - **Not done.** The monster does not walk: one picture per direction. The marauder's `fall` look is in the strip and not shown yet
   (it needs the height from the stream).
-- **Source art, found with the walking cycle.** In the six renders `walk_0..5` only three pictures differ after the reduction by 5:
-  `walk_0` and `walk_3` are the idle picture, `walk_1` equals `walk_2` and `walk_4` equals `walk_5` (on the renders of 512 x 512: the first two equal the idle render point for point, the others
-  each pair has the same number of points differing from it and is one template after the reduction). The cycle therefore shows idle, step, step, idle, other step, other step; it reads as a walk, with every
-  picture held 5 or 10 steps. A render script that makes six different poses would make the cycle livelier without a change in the program.
+- **Source art, found with the walking cycle and mended.** The first renders of `walk_0..5` had only three different pictures
+  (`walk_0` = `walk_3` = idle, `walk_1` = `walk_2`, `walk_4` = `walk_5`): the gait put the legs at `sin` of the phase, which
+  is the same at 60 and 120 degrees. The model now puts them at `cos` of the phase and lifts only the foot that swings forward
+  (cos20 `scripts/sprite-pipeline/marauder_model.py`, `_gait_pose`); all six pictures differ. Idle, fire, hit and fall are
+  byte-equal to before.
 - **Cost.** 20 figures in view, 672 x 324, 400 pictures, 3 runs: 4.98 ms before (theme with the IWAD's sprites) and 4.19 ms after
   per picture; 0.94 ms without a theme.
 - Tests: `python3 -m unittest tests.test_figures tests.test_flight`.

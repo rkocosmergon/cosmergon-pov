@@ -416,7 +416,9 @@ class Hits(unittest.TestCase):
         fire = run(CAM + thing() + "next\n", theme=marauder_first(LOOK["fire"]))[-1]
         for age in range(6, FIRE):
             self.assertEqual(got[12 + age], fire, "it fires and does not walk: age %d" % age)
-        self.assertEqual(len(set(got[12 + FIRE:])), 3, "and it walks again after the pose (three pictures in the source art)")
+        walk_on = got[12 + FIRE:]
+        self.assertNotIn(fire, walk_on, "the pose is over")
+        self.assertGreaterEqual(len(set(walk_on)), 3, "and it walks again after the pose (17 frames: three or four pictures)")
 
 
 class Lines(unittest.TestCase):

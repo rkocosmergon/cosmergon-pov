@@ -216,6 +216,15 @@ class Strips(unittest.TestCase):
                     self.assertLessEqual(len(grid) - top, 1, "the lowest point is at the origin: the perched one stands on it")
                 self.assertLess(40 + 6 + top, 128, "in flight, the swing included, under the top of a cell")
 
+    def test_the_marauder_walks_through_six_different_looks_in_every_direction(self):
+        # idle, walk_0..5, fire, hit, fall (make_figures.py); a gait at sin of the phase gave three (cos20 #831)
+        for direction in range(8):
+            path = os.path.join(figures.FIGURES_DIR, figures.template_name("marauder", direction))
+            looks = figures.read_frames(path)
+            self.assertEqual(len(looks), figures.FRAMES["marauder"], direction)
+            walk = {(tuple(map(tuple, g)), left, top) for g, left, top in looks[1:7]}
+            self.assertEqual(len(walk), 6, direction)
+
     def test_the_perched_look_is_small_and_the_wings_up_look_is_the_tallest(self):
         for direction in (0, 4):                      # from the front and from the back
             glide, up, down, perched = self.looks(direction)[:4]

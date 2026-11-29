@@ -228,6 +228,9 @@ enum { LOOK_GLIDE = 0, LOOK_UP = 1, LOOK_DOWN = 2, LOOK_PERCHED = 3, LOOKS = 4 }
 #define POV_HUD_ON 1
 #endif
 #define POV_HUD_CHARS     40                    // characters shown of a text; longer text is cut
+#define POV_HUD_PANEL_PERCENT 80                // how much of the panel colour the panel lays over the picture
+#define POV_HUD_ROWS_MIN  4
+#define POV_HUD_ROWS_MAX  200
 #define POV_HUD_SAY_STEPS POV_MS_STEPS(6000)    // `say` is shown this long (6 s), then it is gone
 // Falling (COSMERGON.md, "Falling"). Built with -DPOV_NO_FALL the program has no height of the feet: `cam` and `thing` take no z, and
 // the capabilities file lacks the word `fall` (Makefile.headless NO_FALL=1).
@@ -1146,20 +1149,30 @@ static void overlay_apply(void)
 }
 
 // ---------------------------------------------------------------------------------------
-// The HUD: four texts the bridge sets (`hud do|on|where|say <text>`), drawn with the font of the game's own menu (hu_font, the
-// STCFN patches, uppercase; what the font lacks is a gap of 4 points, as M_WriteText does it) on the finished picture.
+// The HUD (COSMERGON.md, "HUD"): the texts the bridge sets (`hud where|do|say|on <text>`) are laid on the finished true-colour picture
+// (DG_ScreenBuffer, after the palette; POV_ControlHudOverlay, called from I_FinishUpdate) in JetBrains Mono on a translucent panel,
+// so that they look the same in every theme. The font is the tables of pov_hud_font.h (tools/make_hud_font.py), no font file is read.
 // ---------------------------------------------------------------------------------------
-extern patch_t *hu_font[HU_FONTSIZE];     // hu_stuff.c
+#include "pov_hud_font.h"
+
+typedef struct
+{
+    unsigned int cp[POV_HUD_CHARS];     // code points
+    int          n;                     // 0: the element is not set
+} hud_text_t;
 
 enum { HUD_DO = 0, HUD_ON = 1, HUD_WHERE = 2, HUD_SAY = 3, HUD_SLOTS = 4 };
-static char s_hud_text[HUD_SLOTS][POV_HUD_CHARS + 1];
+static hud_text_t s_hud_text[HUD_SLOTS];
 static unsigned long s_hud_say_until = 0;       // `say` is shown while the clock is before this
 static int s_hud_say_drawn = 0;                 // the last picture showed the say (live: it is due a picture when it ends)
+static int s_hud_say_show = 0;                  // the picture being finished shows the say instead of the mission
 static int s_hud_hidden = 0;                    // key H
+static int s_hud_rows = 12;                     // rows of the terminal field: the line height is the picture height / this
+static unsigned int s_hud_fg = 0xc0c8f4, s_hud_bg = 0x1b1b27;
 
-static void hud_set(int slot, const char *text)
+static void hud_set(int slot, const hud_text_t *text)
 {
-    memcpy(s_hud_text[slot], text, strlen(text) + 1);
+    s_hud_text[slot] = *text;
     if (slot == HUD_SAY)
     {
         s_hud_say_until = s_step + POV_HUD_SAY_STEPS;
@@ -1176,121 +1189,114 @@ void POV_ControlToggleHud(void)
     }
 }
 
-// The glyph of `ch` or NULL (a gap): uppercase first, then the font's range.
-static const patch_t *hud_glyph(char ch)
+// Called in the render, before the picture is finished: what the overlay will show, and whether a say is due to end (live).
+static void hud_prepare(void)
 {
-    const int c = toupper((unsigned char)ch) - HU_FONTSTART;
-
-    return c < 0 || c >= HU_FONTSIZE ? NULL : hu_font[c];
+    s_hud_say_show = POV_HUD_ON && !s_hud_hidden && s_hud_text[HUD_SAY].n > 0 && s_step < s_hud_say_until;
+    s_hud_say_drawn = s_hud_say_show;
 }
 
-static int hud_width(const char *text, int scale)
+// The glyph index of a code point in the tables, or -1 (a gap).
+static int hud_glyph(unsigned int cp)
 {
-    int w = 0;
-
-    for (; *text != '\0'; text++)
+    if (cp >= 0x20 && cp <= 0x7E)
     {
-        const patch_t *g = hud_glyph(*text);
-
-        w += (g != NULL ? SHORT(g->width) : 4) * scale;
+        return (int)cp - 0x20;
     }
-    return w;
+    return cp == 0xB7 ? 95 : cp == 0x2014 ? 96 : -1;
 }
 
-// One glyph at (x, y) in the picture (stride pov_view_w), scaled by whole points; `index` < 0 keeps the patch's own colours.
-static unsigned char s_hud_grey[256];      // the font's colours as light greys (built in hud_draw)
-
-static void hud_put(const patch_t *g, int x, int y, int scale, int index)
+static unsigned int hud_mix(unsigned int under, unsigned int over, unsigned int num, unsigned int den)
 {
-    int col, row, sx, sy;
+    unsigned int shift, out = 0;
 
-    for (col = 0; col < SHORT(g->width); col++)
+    for (shift = 0; shift <= 16; shift += 8)
     {
-        const column_t *column = (const column_t *)((const byte *)g + LONG(g->columnofs[col]));
+        const unsigned int u = (under >> shift) & 0xFF, o = (over >> shift) & 0xFF;
 
-        while (column->topdelta != 0xff)
+        out |= ((u * (den - num) + o * num + den / 2) / den) << shift;
+    }
+    return out;
+}
+
+// One text on a panel flush in a corner: top = 1 is the top right corner, else the bottom right one. `buf` is w x h, 0x00RRGGBB.
+static void hud_panel(uint32_t *buf, int w, int h, const hud_text_t *t, int top)
+{
+    const int line = h / s_hud_rows;
+    const pov_hud_font_t *font = &pov_hud_fonts[0];
+    int k, pad, panel_w, panel_h, x0, y0, tx, ty, i;
+
+    for (k = 0; k < POV_HUD_FONTS; k++)
+    {
+        if (pov_hud_fonts[k].cell_h <= line)
         {
-            const byte *src = (const byte *)column + 3;
+            font = &pov_hud_fonts[k];
+        }
+    }
+    panel_h = line > font->cell_h ? line : font->cell_h;
+    pad = (3 * line + 5) / 10;
+    panel_w = t->n * font->cell_w + 2 * pad;
+    x0 = w - panel_w;
+    y0 = top ? 0 : h - panel_h;
+    for (ty = y0 < 0 ? 0 : y0; ty < y0 + panel_h && ty < h; ty++)
+    {
+        for (tx = x0 < 0 ? 0 : x0; tx < w; tx++)
+        {
+            buf[(size_t)ty * w + tx] = hud_mix(buf[(size_t)ty * w + tx], s_hud_bg, POV_HUD_PANEL_PERCENT, 100);
+        }
+    }
+    for (i = 0; i < t->n; i++)
+    {
+        const int g = hud_glyph(t->cp[i]);
+        const unsigned char *p, *end;
+        int cell = 0;
 
-            for (row = 0; row < column->length; row++)
+        if (g < 0)
+        {
+            continue;
+        }
+        p = font->data + font->at[g];
+        end = font->data + font->at[g + 1];
+        while (p < end)
+        {
+            int run = 1, a = *p++;
+
+            if (a == 0)
             {
-                for (sy = 0; sy < scale; sy++)
-                {
-                    for (sx = 0; sx < scale; sx++)
-                    {
-                        const int px = x + col * scale + sx, py = y + (column->topdelta + row) * scale + sy;
+                run = *p++;
+            }
+            for (; run > 0; run--, cell++)
+            {
+                const int gx = x0 + pad + i * font->cell_w + cell % font->cell_w;
+                const int gy = y0 + (panel_h - font->cell_h) / 2 + cell / font->cell_w;
 
-                        if (px >= 0 && px < pov_view_w && py >= 0 && py < pov_view_h)
-                        {
-                            I_VideoBuffer[(size_t)py * pov_view_w + px] = (unsigned char)(index >= 0 ? index : s_hud_grey[src[row]]);
-                        }
-                    }
+                if (a != 0 && gx >= 0 && gx < w && gy >= 0 && gy < h)
+                {
+                    uint32_t *px = &buf[(size_t)gy * w + gx];
+
+                    *px = hud_mix(*px, s_hud_fg, (unsigned int)a, 255);
                 }
             }
-            column = (const column_t *)((const byte *)column + column->length + 4);
         }
     }
 }
 
-// A text with a one-point shadow of the darkest colour (to be read on any wall), starting at x.
-static void hud_text(const char *text, int x, int y, int scale)
+// The HUD on the finished picture (w x h output points, 0x00RRGGBB): `where` top right, the mission (`say` for 6 s, else `do`) bottom right.
+void POV_ControlHudOverlay(uint32_t *buf, int w, int h)
 {
-    const int dark = POV_DarkestIndex();
-    int pass;
+    const hud_text_t *mission = s_hud_say_show ? &s_hud_text[HUD_SAY] : &s_hud_text[HUD_DO];
 
-    for (pass = 0; pass < 2; pass++)
-    {
-        int cx = x + (pass == 0 ? scale : 0);
-        const char *t;
-
-        for (t = text; *t != '\0'; t++)
-        {
-            const patch_t *g = hud_glyph(*t);
-
-            if (g == NULL)
-            {
-                cx += 4 * scale;
-                continue;
-            }
-            hud_put(g, cx, y + (pass == 0 ? scale : 0), scale, pass == 0 ? dark : -1);
-            cx += SHORT(g->width) * scale;
-        }
-    }
-}
-
-static void hud_draw(void)
-{
-    const int scale = pov_view_h >= 400 ? pov_view_h / 200 : 1;
-    const int margin = 4 * scale, line = 10 * scale;
-    const int say_on = s_hud_text[HUD_SAY][0] != '\0' && s_step < s_hud_say_until;
-
-    int k;
-
-    s_hud_say_drawn = 0;
     if (!POV_HUD_ON || s_hud_hidden)
     {
         return;
     }
-    for (k = 0; k < 256; k++)
+    if (s_hud_text[HUD_WHERE].n > 0)
     {
-        s_hud_grey[k] = (unsigned char)POV_LightGreyOf(k);
+        hud_panel(buf, w, h, &s_hud_text[HUD_WHERE], 1);
     }
-    if (s_hud_text[HUD_DO][0] != '\0')
+    if (mission->n > 0)
     {
-        hud_text(s_hud_text[HUD_DO], margin, margin, scale);
-    }
-    if (s_hud_text[HUD_ON][0] != '\0')
-    {
-        hud_text(s_hud_text[HUD_ON], margin, margin + line, scale);
-    }
-    if (s_hud_text[HUD_WHERE][0] != '\0')
-    {
-        hud_text(s_hud_text[HUD_WHERE], pov_view_w - margin - hud_width(s_hud_text[HUD_WHERE], scale), margin, scale);
-    }
-    if (say_on)
-    {
-        hud_text(s_hud_text[HUD_SAY], (pov_view_w - hud_width(s_hud_text[HUD_SAY], scale)) / 2, pov_view_h - margin - 8 * scale, scale);
-        s_hud_say_drawn = 1;
+        hud_panel(buf, w, h, mission, 0);
     }
 }
 
@@ -1509,7 +1515,7 @@ static void commit(void)
 // ---------------------------------------------------------------------------------------
 // Parser: one line -> one validated command. Nothing is applied before the whole line is valid.
 // ---------------------------------------------------------------------------------------
-typedef enum { OP_CELL, OP_ROW, OP_THING, OP_GONE, OP_SHOT, OP_HIT, OP_CAM, OP_LIGHT, OP_NEXT, OP_SIZE, OP_ORIGIN, OP_DAYTIME, OP_CLOUDS, OP_WORLD, OP_CUBE, OP_NOCUBE, OP_SHAFT, OP_BELOW_ROW, OP_BELOW_CELL, OP_BELOW_THING, OP_BELOW_GONE, OP_BELOW_CLEAR, OP_HUD, OP_QUIT } op_t;
+typedef enum { OP_CELL, OP_ROW, OP_THING, OP_GONE, OP_SHOT, OP_HIT, OP_CAM, OP_LIGHT, OP_NEXT, OP_SIZE, OP_ORIGIN, OP_DAYTIME, OP_CLOUDS, OP_WORLD, OP_CUBE, OP_NOCUBE, OP_SHAFT, OP_BELOW_ROW, OP_BELOW_CELL, OP_BELOW_THING, OP_BELOW_GONE, OP_BELOW_CLEAR, OP_HUD, OP_HUD_ROWS, OP_HUD_COLOURS, OP_QUIT } op_t;
 
 typedef struct
 {
@@ -1521,7 +1527,8 @@ typedef struct
     int    w[4];                       // world: cube x, y, z, level; cube: x, y, z, dim
     double x, y, angle;
     unsigned char row[POVC_GRID];
-    char   text[POV_HUD_CHARS + 1];     // hud: the text, cut to POV_HUD_CHARS
+    unsigned int cp[POV_HUD_CHARS];     // hud: the text as code points, cut to POV_HUD_CHARS
+    int    ncp;
 } command_t;
 
 static int parse_double(const char *tok, double *out)
@@ -1826,6 +1833,7 @@ static const char *parse_line(const unsigned char *line, size_t len, command_t *
     size_t i;
     char *p;
     const char *err;
+    const int hud_line = POV_HUD_ON && len >= 4 && memcmp(line, "hud ", 4) == 0;
 
     if (len > 0 && line[len - 1] == '\r')
     {
@@ -1839,7 +1847,8 @@ static const char *parse_line(const unsigned char *line, size_t len, command_t *
     {
         unsigned char ch = line[i];
 
-        if (!((ch >= 0x20 && ch <= 0x7E) || ch == '\t'))
+        // a `hud` line may carry UTF-8 (checked in its own branch); every other line is printable ASCII
+        if (!((ch >= 0x20 && ch <= 0x7E) || ch == '\t' || (ch >= 0x80 && hud_line)))
         {
             return "byte outside printable ASCII";
         }
@@ -1869,6 +1878,41 @@ static const char *parse_line(const unsigned char *line, size_t len, command_t *
         {
             rest++;
         }
+        memset(c, 0, sizeof(*c));
+        if (n == 4 && strncmp(word, "rows", 4) == 0)
+        {
+            c->op = OP_HUD_ROWS;
+            return parse_int(rest, POV_HUD_ROWS_MIN, POV_HUD_ROWS_MAX, &c->a) ? NULL : "hud rows must be an integer 4..200";
+        }
+        if (n == 7 && strncmp(word, "colours", 7) == 0)
+        {
+            unsigned int v[2];
+            int j, d;
+
+            if (strlen(rest) != 13 || rest[6] != ' ')
+            {
+                return "hud colours needs two colours, rrggbb rrggbb";
+            }
+            for (j = 0; j < 2; j++)
+            {
+                v[j] = 0;
+                for (d = 0; d < 6; d++)
+                {
+                    const char ch = rest[j * 7 + d];
+                    const int digit = ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : -1;
+
+                    if (digit < 0)
+                    {
+                        return "hud colours: six hex digits each";
+                    }
+                    v[j] = v[j] * 16 + (unsigned int)digit;
+                }
+            }
+            c->op = OP_HUD_COLOURS;
+            c->a = (int)v[0];
+            c->b = (int)v[1];
+            return NULL;
+        }
         for (k = 0; k < 4; k++)
         {
             if (strlen(slots[k]) == n && strncmp(word, slots[k], n) == 0)
@@ -1878,26 +1922,56 @@ static const char *parse_line(const unsigned char *line, size_t len, command_t *
         }
         if (k == 4)
         {
-            return "hud needs do, on, where or say, then the text";
+            return "hud needs where, do, say, on, rows or colours, then the value";
         }
         if (strchr(rest, '\t') != NULL)
         {
-            return "hud text: printable ASCII only";
+            return "hud text: no control characters";
         }
-        memset(c, 0, sizeof(*c));
-        c->op = OP_HUD;
-        c->a = k;
         n = strlen(rest);
         while (n > 0 && rest[n - 1] == ' ')
         {
             n--;
         }
-        if (n > POV_HUD_CHARS)
+        c->op = OP_HUD;
+        c->a = k;
         {
-            n = POV_HUD_CHARS;
+            const unsigned char *u = (const unsigned char *)rest, *end = u + n;
+
+            while (u < end)
+            {
+                unsigned int cp = *u;
+                int more = 0, j;
+
+                if (cp >= 0x80)
+                {
+                    more = cp >= 0xF0 ? 3 : cp >= 0xE0 ? 2 : cp >= 0xC2 ? 1 : -1;
+                    if (cp >= 0xF8 || more < 0 || end - u <= more)
+                    {
+                        return "hud text: invalid UTF-8";
+                    }
+                    cp &= more == 3 ? 0x07u : more == 2 ? 0x0Fu : 0x1Fu;
+                    for (j = 1; j <= more; j++)
+                    {
+                        if ((u[j] & 0xC0) != 0x80)
+                        {
+                            return "hud text: invalid UTF-8";
+                        }
+                        cp = (cp << 6) | (u[j] & 0x3Fu);
+                    }
+                    if ((more == 2 && cp < 0x800) || (more == 3 && cp < 0x10000) || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)
+                        || (cp >= 0x80 && cp < 0xA0))
+                    {
+                        return "hud text: invalid UTF-8";
+                    }
+                }
+                u += more + 1;
+                if (c->ncp < POV_HUD_CHARS)
+                {
+                    c->cp[c->ncp++] = cp;
+                }
+            }
         }
-        memcpy(c->text, rest, n);
-        c->text[n] = '\0';
         return NULL;
     }
 
@@ -2257,7 +2331,22 @@ static void apply(const command_t *c)
         camera_place(to_fixed_world(c->x), to_fixed_world(c->y), to_bam(c->angle), c->z);
         break;
     case OP_HUD:
-        hud_set(c->a, c->text);
+    {
+        hud_text_t t;
+
+        memcpy(t.cp, c->cp, sizeof(t.cp));
+        t.n = c->ncp;
+        hud_set(c->a, &t);
+        break;
+    }
+    case OP_HUD_ROWS:
+        s_hud_rows = c->a;
+        s_dirty = 1;
+        break;
+    case OP_HUD_COLOURS:
+        s_hud_fg = (unsigned int)c->a;
+        s_hud_bg = (unsigned int)c->b;
+        s_dirty = 1;
         break;
     case OP_LIGHT:
         for (i = 0; i < numsectors; i++)
@@ -3418,7 +3507,7 @@ static void render_frame(void)
         outline_pass();
     }
     overlay_apply();
-    hud_draw();
+    hud_prepare();
     s_dirty = 0;
     // blocking: the window's snap ends with the first frame (a `next` ends a picture); live it ends in the
     // tick, when the filling has had its time (POV_ControlTick)

@@ -112,6 +112,7 @@ class Capabilities(unittest.TestCase):
                   "hit 3\n"),
         "fall": "cam 5 5 0 -41\ncam 5 5 0 128\nthing 1 marauder 5 5 0 -2048\nthing 2 monster 6 5 0 128\nthing 3 bird 7 5 0 -1\n",
         "hud": "hud do gathering spores\nhud on on ion-blade's field\nhud where level 95 - n\nhud say hello there\nhud say\n",
+        "hudtext": "hud where level 14 - cube 9 3 1\nhud do collecting\nhud say A marauder attacks you\nhud rows 12\nhud colours c0c8f4 1b1b27\n",
         "kinds": "thing 1 monster 5 5 0\nthing 2 bird 6 5 0\nthing 3 corpse 7 5 0\nthing 4 marauder 8 5 0\nthing 5 loot 9 5 0\n",
     }
 

@@ -4,7 +4,8 @@ A view-only fork of [ozkl/doomgeneric](https://github.com/ozkl/doomgeneric): the
 [Cosmergon](https://cosmergon.com) field from the eyes of an agent. No game runs in it; the picture follows text
 lines on stdin. What the fork adds, how to build it and how it is driven: [COSMERGON.md](COSMERGON.md).
 License: GPL-2.0 (`LICENSE`), as upstream. Game data is not part of this repository; the build fetches
-[Freedoom](https://freedoom.github.io) (BSD-3-Clause) with a pinned checksum.
+[Freedoom](https://freedoom.github.io) (BSD-3-Clause) with a pinned checksum. The HUD font is
+[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) (SIL OFL 1.1, `LICENSE-JetBrainsMono.txt`), compiled in as tables.
 
 The upstream README follows unchanged.
 

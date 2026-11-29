@@ -91,7 +91,7 @@ capabilities-nofall: pov_capabilities.txt
 
 capabilities-nohud: pov_capabilities.txt
 	@echo [Writing $@]
-	$(VB)grep -v '^hud$$' pov_capabilities.txt > $@
+	$(VB)grep -v '^hud$$' pov_capabilities.txt | grep -v '^hudtext$$' > $@
 
 capabilities-nofight-nofall: pov_capabilities.txt
 	@echo [Writing $@]

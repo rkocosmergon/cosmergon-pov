@@ -364,6 +364,10 @@ void I_FinishUpdate (void)
             out += row_bytes * pov_out_scale;
             in += pov_stride;
         }
+        if (bytes_per_pixel == 4)
+        {
+            POV_ControlHudOverlay((uint32_t *) DG_ScreenBuffer, DG_OutW, DG_OutH);   // the HUD on the true-colour picture
+        }
         DG_DrawFrame();
         return;
     }

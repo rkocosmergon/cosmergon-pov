@@ -24,3 +24,5 @@ capabilities
 capabilities-nofight
 capabilities-nofall
 capabilities-nohud
+# font (TTF is fetched by scripts/download-jetbrainsmono.sh; only the generated table is checked in)
+assets/fonts/

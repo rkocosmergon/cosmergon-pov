@@ -10,6 +10,7 @@ License: GPL-2.0 (see `LICENSE`, unchanged).
   Virtual clock (deterministic, as fast as the CPU allows), frames written as PPM (P6).
 - `doomgeneric/Makefile.headless`: build without SDL and sound, output `cosmergon-pov-headless`.
 - `scripts/download-freedoom.sh`: pinned, SHA-256 checked Freedoom download.
+- `scripts/download-jetbrainsmono.sh`, `tools/make_hud_font.py`: the HUD font (JetBrains Mono, SIL OFL 1.1) and its generated tables ("HUD").
 - `tools/ppm2png.py`: PPM to PNG (standard library only).
 - `tools/theme_art.py`, `tools/make_theme.py`, `tools/theme_samples.py`: the themes and their samples ("Themes").
 - `doomgeneric/pov_sky.c`, `tools/sky_art.py`, `tools/theme_day.py`, `tools/sky_samples.py`, `tests/test_sky.py`,
@@ -51,6 +52,8 @@ Environment: `POV_OUT` (required output directory), `POV_EVERY` (default 35), `P
 
 Game data is [Freedoom](https://freedoom.github.io/) 0.13.0, licensed under the BSD 3-clause
 license (`assets/freedoom/COPYING.txt` after download). The IWAD is not part of this repository.
+
+The HUD font is JetBrains Mono 2.304 (SIL Open Font License 1.1, `LICENSE-JetBrainsMono.txt`); its tables are compiled in ("HUD").
 No original Doom data is used.
 
 ## The fixed map (package P2)
@@ -236,7 +239,8 @@ The file `capabilities` next to the program (built by `make -f Makefile.headless
 | `below` | `below <k> row`, `below <k> cell`, `below <k> thing`, `below <k> gone`, `below <k> clear` ("Holes and the levels below") |
 | `fight` | `shot <id> <angle>`, `hit <id>`; the marauder's walking cycle needs no line but belongs to the word ("Walking and fighting") |
 | `fall` | the optional last number of `cam` and `thing`, the height of the feet ("Falling") |
-| `hud` | `hud do <text>`, `hud on <text>`, `hud where <text>`, `hud say <text>` ("HUD") |
+| `hud` | `hud do <text>`, `hud on <text>`, `hud where <text>`, `hud say <text>` ("HUD"; the lines are drawn only by a program that also lists `hudtext`) |
+| `hudtext` | the same lines, drawn as readable text in true colour, and `hud rows <n>`, `hud colours <rrggbb> <rrggbb>`; `hud say` replaces the mission line for 6 s ("HUD") |
 
 **A bridge sends the lines of a word only when the word is in that file** (a missing file: none of them). An older program
 rejects such a line as a whole (counted, harmless), but the picture would lack what the line means. `tests/test_kinds.py` holds
@@ -642,27 +646,41 @@ reference `out/old/pov-before-fall`).
 
 ## HUD
 
-Four texts on the picture, set by the bridge (capability word `hud`):
+Texts on the finished picture, set by the bridge (capability words `hud` and `hudtext`). They are laid on the true-colour picture
+**after the palette** (`POV_ControlHudOverlay`, called by `I_FinishUpdate` in `i_video.c` just before `DG_DrawFrame`; headless writes
+it into the PPM, the window gives it to SDL), so they look the same in every theme. Drawn in output points (`pov_out_scale` included).
 
-| Line | Place |
+| Line | Meaning |
 |---|---|
-| `hud do <text>` | first line, top left |
-| `hud on <text>` | second line, top left |
-| `hud where <text>` | top right, right-aligned |
-| `hud say <text>` | one line, bottom centre |
+| `hud where <text>` | top right, permanent |
+| `hud do <text>` | the mission line, bottom right, permanent while set |
+| `hud say <text>` | replaces the mission line for 6 s (210 steps, `POV_HUD_SAY_STEPS`), then the mission line is back (or nothing); a new `say` replaces the old one and restarts the time |
+| `hud on <text>` | accepted (old bridges send it), **not drawn** |
+| `hud rows <n>` | rows of the terminal field, 4..200 (else rejected); line height in points = picture height / n (whole number). Default 12 |
+| `hud colours <rrggbb> <rrggbb>` | font colour, panel colour (six hex digits each, else rejected). Default `c0c8f4`, `1b1b27` |
 
-- `<text>` is the **rest of the line** after the slot word (it has spaces), printable ASCII 0x20-0x7E. At most 40 characters are
-  shown; longer text is cut to 40. A line with any other byte (control, 0x7F, tab, 0x80 and up) is rejected as a whole (counted,
-  no crash). An empty text (`hud say` with nothing after it) clears that element. A line is at most 255 bytes like every line.
-- The text is drawn with the game's own font (the `STCFN` patches `M_WriteText` uses), converted to uppercase first. A character
-  the font lacks (the font runs from `!` to `_`) is a gap of 4 points. Small margin (4 points), a one-point shadow in the darkest
-  colour, no boxes, no bars. From a picture height of 400 the glyphs are scaled by whole points.
-- `say` stays 6 s (210 steps, `POV_HUD_SAY_STEPS`) and then is not drawn (no fade). A new `say` replaces the old one and restarts
-  the time. Blocking mode: every picture is one step, so `next 210` is 6 s. Live, the picture after the time is drawn at once.
-- **Key `H`** in the window program hides all four elements and shows them again (`doomgeneric_pov.c`, `POV_ControlToggleHud`).
-  The headless program gets no keys; there the key does nothing, so nothing tests it.
+- `<text>` is the **rest of the line** after the word (it has spaces), UTF-8. Accepted: printable ASCII 0x20-0x7E and valid UTF-8
+  multi-byte characters; a control character, 0x7F, a tab or invalid UTF-8 (overlong, surrogate, above U+10FFFF, C1 controls) rejects
+  the whole line (counted, no crash). Drawn: ASCII 0x20-0x7E, U+00B7 (middle dot) and U+2014 (em dash); any other character is a gap of
+  one character width. At most **40 characters** (not bytes) are shown. No change of case. An empty text clears the element. A line is
+  at most 255 bytes like every line.
+- **Look.** A panel per text, one line high, flush in its corner (no gap to the edge), its width the text width plus 2 x padding,
+  padding = round(0.3 x line height). Every point of the panel is the picture mixed with the panel colour at
+  `POV_HUD_PANEL_PERCENT` (80; the contrast of the default font colour over the panel on a white ground is at least 4.5, WCAG, tested). The font is mixed over the darkened point by the glyph's coverage (smooth edges). No shadow, no outline. A text wider than the
+  picture is right-aligned and cut at the left edge.
+- **Font.** JetBrains Mono Regular 2.304 (the dashboard's font), copyright the JetBrains Mono Project Authors, **SIL Open Font
+  License 1.1** (`LICENSE-JetBrainsMono.txt`, copied into the program archive). The program reads **no font file and has no font
+  library**: `doomgeneric/pov_hud_font.h` holds coverage tables (0..255, run-length coded) of 97 glyphs in the sizes 12, 14, 16, 18, 20,
+  24 and 28 px, fixed cells (the advance wide, ascent + descent high: 12 x 27 at 20 px). At run time the largest table whose cell is not
+  higher than the line height is used (a line lower than the smallest cell: the smallest table, the panel as high as its cell); the
+  glyph sits vertically centred in the panel.
+- **Making the tables again** (only for a new font version or size): `bash scripts/download-jetbrainsmono.sh` (pinned URL and SHA-256;
+  `assets/fonts/` is not checked in), then `python3 tools/make_hud_font.py --version 2.304` (needs PIL, which the program does not).
+  The header is checked in.
+- **Key `H`** in the window program hides all elements and shows them again (`doomgeneric_pov.c`, `POV_ControlToggleHud`). The
+  headless program gets no keys; there the key does nothing, so nothing tests it.
 - `make -f Makefile.headless NO_HUD=1` builds a program without the HUD (`-DPOV_NO_HUD`): `hud` lines are unknown lines, the
-  capabilities file has no `hud`, key H does nothing.
+  capabilities file has neither `hud` nor `hudtext`, key H does nothing.
 - Tests: `python3 -m unittest tests.test_hud` (not covered: key H, see above).
 
 ## The sky (package P7)

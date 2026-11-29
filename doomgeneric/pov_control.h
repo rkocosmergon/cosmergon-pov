@@ -39,7 +39,12 @@
 #define POVC_MAX_MSGS   20          // rejection messages on stderr
 
 // True when the command line has -pov-control. Everything below is inert without it.
+#include <stdint.h>
+
 int POV_ControlEnabled(void);
+
+// The HUD on the finished true-colour picture (w x h points, 0x00RRGGBB), called by I_FinishUpdate (COSMERGON.md, "HUD").
+void POV_ControlHudOverlay(uint32_t *buf, int w, int h);
 
 // Platform choice, call before the first tick. live = 0: reading blocks until `next`,
 // `quit` or end of input (deterministic). live = 1: reading never blocks, a frame is drawn

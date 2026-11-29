@@ -31,6 +31,10 @@ import figures  # noqa: E402
 import make_theme  # noqa: E402
 import theme_art as art  # noqa: E402
 
+# The deployables are drawn at DEPLOYABLE_SCALE times the size of a true-to-scale figure (reduced by STEP / scale = 2.5, whole
+# blocks of 2 and 3 render points alternating, so 64 points to the metre): true to scale they are 0.4 m and not recognisable
+# at a few cells; drawn twice their size they are about as large as the loot.
+DEPLOYABLE_SCALE = 2
 STEP = 5                    # render points per sprite point (160 per metre -> 32 per metre = 1 unit)
 FOOT_MARGIN = 16            # render points between the origin and the bottom edge of a picture
 LINE_SRC = (90, 103, 122)   # the outline colour as rendered (navy drawn through the standard view transform)
@@ -105,34 +109,37 @@ def quantiser(table: dict):
     return index
 
 
-def reduce_picture(width: int, height: int, rgba: bytes, table: dict):
-    """A render as a grid of palette indices (None = transparent): blocks of STEP x STEP points, the grid laid so that the
-    origin (centre column, FOOT_MARGIN above the bottom) is on a block edge. Returns (grid, origin column, foot row)."""
+def reduce_picture(width: int, height: int, rgba: bytes, table: dict, scale: int = 1):
+    """A render as a grid of palette indices (None = transparent): blocks of STEP / scale render points a side (for scale 2:
+    2 and 3 points alternating, 2.5 on the mean), the grid laid so that the origin (centre column, FOOT_MARGIN above the
+    bottom) is on a block edge. Returns (grid, origin column, foot row)."""
     quant = quantiser(table)
-    col0 = (width // 2) % STEP
-    foot = height - FOOT_MARGIN
-    row0 = foot % STEP
-    nbx, nby = (width - col0) // STEP, (height - row0) // STEP
-    grid: list[list] = [[None] * nbx for _ in range(nby)]
-    for by in range(nby):
-        for bx in range(nbx):
+    ox, oy = width // 2, height - FOOT_MARGIN
+
+    def edges(origin: int, size: int) -> list[int]:
+        found = (origin + k * STEP // scale for k in range(-(origin * scale // STEP) - 2, (size - origin) * scale // STEP + 2))
+        return [e for e in found if 0 <= e <= size]
+    xs, ys = edges(ox, width), edges(oy, height)
+    grid: list[list] = [[None] * (len(xs) - 1) for _ in range(len(ys) - 1)]
+    for by in range(len(ys) - 1):
+        for bx in range(len(xs) - 1):
             seen: Counter = Counter()
             opaque = 0
-            for y in range(row0 + by * STEP, row0 + by * STEP + STEP):
-                base = (y * width + col0 + bx * STEP) * 4
-                for x in range(STEP):
-                    r, g, b, a = rgba[base + x * 4:base + x * 4 + 4]
+            area = (ys[by + 1] - ys[by]) * (xs[bx + 1] - xs[bx])
+            for y in range(ys[by], ys[by + 1]):
+                for x in range(xs[bx], xs[bx + 1]):
+                    r, g, b, a = rgba[(y * width + x) * 4:(y * width + x) * 4 + 4]
                     if a >= 128:
                         opaque += 1
                         seen[quant((r, g, b))] += 1
-            if opaque * 2 <= STEP * STEP:
+            if opaque * 2 <= area:
                 continue
             lines = seen.pop(art.I_OUTLINE, 0)
             if lines * 2 >= opaque or not seen:
                 grid[by][bx] = art.I_OUTLINE
             else:
                 grid[by][bx] = seen.most_common(1)[0][0]
-    return grid, (width // 2 - col0) // STEP, (foot - row0) // STEP
+    return grid, xs.index(ox), ys.index(oy)
 
 
 def thin_edge(grid) -> None:
@@ -182,7 +189,7 @@ def make_templates(picture_dir: str, out_dir: str, only=None) -> list[str]:
             looks = []
             for one in patterns:
                 width, height, rgba = figures.read_png(os.path.join(picture_dir, FOLDER.get(kind, kind), one % direction if rotations else one))
-                grid, origin, foot = reduce_picture(width, height, rgba, table)
+                grid, origin, foot = reduce_picture(width, height, rgba, table, DEPLOYABLE_SCALE if kind in FOLDER else 1)
                 thin_edge(grid)
                 looks.append(crop(grid, origin, foot))
             path = os.path.join(out_dir, figures.template_name(kind, direction))

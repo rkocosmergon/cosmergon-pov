@@ -145,13 +145,14 @@ class Deployables(unittest.TestCase):
         small = render("thing 1 marauder 27.5 24.5 180\nnext\n")
         for kind, frame in frames.items():
             self.assertNotEqual(frame, base, kind)
-            self.assertLess(height_of(frame, base), height_of(small, base) // 2, "%s lies low, a marauder stands" % kind)
+            self.assertLess(height_of(frame, base), height_of(small, base), "%s is lower than a marauder" % kind)
 
     def test_the_figures_are_templates_of_the_theme_layout(self):
         for kind in ("bomb", "mega_bomb", "mine"):
             grid, left, top = figures.read_template(os.path.join(figures.FIGURES_DIR, figures.template_name(kind, 0)))
             self.assertLess(max(v for line in grid for v in line if v is not None), 127, kind)
-            self.assertLess(len(grid), 24, "small: a thing lying on the floor")
+            self.assertLessEqual(len(grid), 40, "twice true size, about as large as the loot")
+            self.assertGreaterEqual(len(grid[0]), 24, "not a speck at a few cells")
 
 
 class Unchanged(unittest.TestCase):

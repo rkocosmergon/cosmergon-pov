@@ -215,9 +215,9 @@ without one they are Freedoom's and stand in (table `s_thing_kind`: name, sprite
 | `monster` | `BOSS` A (8 rotations) | radius 0.9 m, the largest | on the floor |
 | `bird` | `HEAD` A..D (8 rotations; A only without a theme) | radius 0.8 m | flies while its position changes: origin 40 units over the floor, swinging by 6 units, wings beating; perches on the floor when it stands ("Flying and perching") |
 | `corpse` | `POL5` A (a pool of blood without a theme; a fallen marauder with one), one look | lies | on the floor, does not turn: the angle (always 0 from the bridge) changes nothing |
-| `bomb` | `BAR1` A (the barrel without a theme), one look | 13 x 13 points (0.4 m) | on the floor, does not turn |
-| `mega_bomb` | `FCAN` A (the burning barrel without a theme), one look | 18 x 17 points | on the floor, does not turn |
-| `mine` | `SMIT` A (the stalagmite without a theme), one look | 18 x 8 points | on the floor, does not turn |
+| `bomb` | `BAR1` A (the barrel without a theme), one look | 26 x 26 points (true to scale 0.4 m, drawn twice as large) | on the floor, does not turn |
+| `mega_bomb` | `FCAN` A (the burning barrel without a theme), one look | 37 x 34 points (twice as large) | on the floor, does not turn |
+| `mine` | `SMIT` A (the stalagmite without a theme), one look | 36 x 15 points (twice as large) | on the floor, does not turn |
 
 Every thing's z follows the floor of its cell in every drawn frame (`commit()`), a floating one adds its lift, so a bird over
 a rising or sinking cell rises and sinks with it (a bird that stands is on that floor, see "Flying and perching"). An unknown kind is rejected as before; ids 0..255 and the limit of things
@@ -468,7 +468,7 @@ program draws them as **low floors**, not as obstacles. Capability `rubble`:
 
 Capability `deployable`: the thing kinds `bomb`, `mega_bomb` and `mine` ("Thing kinds") for a program that has it; the
 bridge sends the line it sends for any thing (`thing <id> bomb <x> <y> 0`). Each is small, lies on the floor and looks the
-same from every side (one look, rotation 0). The figures are the project's own, from the workshop's `hazard_model.py`
+same from every side (one look, rotation 0). **Drawn twice their size:** true to scale they are 0.4 m (13 x 13, 18 x 17, 18 x 8 points) and not recognisable at a few cells; at twice the size (26 x 26, 37 x 34, 36 x 15) they are about as large as the loot (24 x 19). `DEPLOYABLE_SCALE = 2` in `tools/make_figures.py`: these three kinds are reduced from the 160 points to the metre of the renders by 2.5 instead of 5 (blocks of 2 and 3 render points alternating, the origin on a block edge), the same role table. The figures are the project's own, from the workshop's `hazard_model.py`
 (`bomb`, `mega_bomb`, `mine`), reduced like the others (`tools/make_figures.py`, folders `hz-<kind>`, one picture
 `idle_dir0.png`): templates `assets/figures/{bomb,mega_bomb,mine}-0.png`, the body in the tower's tones, the warhead and the
 tips in the wall's. Sprites `BAR1A0`, `FCANA0`, `SMITA0` (free names, not used by the other kinds; without a theme they are
@@ -476,7 +476,7 @@ the IWAD's barrel, burning barrel and stalagmite).
 
 ## Own figures
 
-The five thing kinds (`marauder`, `monster`, `bird`, `corpse`, `loot`) have figures of their own. A theme carries them as the
+The eight thing kinds (`marauder`, `monster`, `bird`, `corpse`, `loot`, `bomb`, `mega_bomb`, `mine`) have figures of their own. A theme carries them as the
 sprites of its range (`S_START`..`S_END` replace the IWAD's), so `python3 tools/make_theme.py <theme>` builds everything and
 needs neither Blender nor any picture outside this repository. Without a theme the IWAD's placeholders are drawn as before.
 
@@ -485,7 +485,7 @@ needs neither Blender nor any picture outside this repository. Without a theme t
   the metre, 8 directions. `tools/make_figures.py <picture-dir>` reduces the renders by 5 to **32 points to the metre**
   (one point = one unit of the engine; a wall's 128 units are a cell of 4 m), puts every point on a role of the theme layout
   and writes the templates. The renders are not part of the repository, the templates are.
-- **Templates.** `assets/figures/<kind>-<direction>.png`: 26 small files (largest 2.0 kB, 35.9 kB together; before the strips of the fight 1.6 kB and 24.0 kB), 8 bit paletted
+- **Templates.** `assets/figures/<kind>-<direction>.png`: 29 small files (largest 2.0 kB, 37.5 kB together; with the three deployables 0.94 kB of it; before the strips of the fight 1.6 kB and 24.0 kB), 8 bit paletted
   PNG cut to the figure's box. A template holds the palette INDICES of the theme layout (`theme_art.py`), not colours, so it is
   the same file for every theme; the PNG's own palette only shows it in the colours of `wueste`. Value 0 is transparent, value
   v + 1 is the index v. The private chunk `cORg` holds the origin (left and top offset of the Doom picture). Direction 0: the
@@ -499,13 +499,13 @@ needs neither Blender nor any picture outside this repository. Without a theme t
 - **Sprites.** `TROOA1`..`A8` (marauder), `BOSSA1`..`A8` (monster), `TROOA1`..`J8` (marauder: A idle, B..G the six pictures of a walking cycle, H fire, I hit, J fall), `HEADA1`..`E8` (bird: A glide, B wings up,
   C wings down, D perched, E attack), `POL5A0` (corpse), `BPAKA0` (loot) and the three small sprites of a shot `PUFFA0`, `PUFFB0`
   (the muzzle flash, two pictures), `PUFFC0` (the point the trace takes its colour from), made in `tools/figures.py` (`fight_lumps`), no
-  template file; 133 lumps, 284.0 kB. A theme PWAD grows from 8,286,919 to 8,425,336 bytes (+138,417; before the bird's looks:
+  template file; 136 lumps, 286.5 kB with the deployables (`BAR1A0`, `FCANA0`, `SMITA0`). A theme PWAD grows from 8,286,919 to 8,425,336 bytes (+138,417; before the bird's looks:
   8,378,052) and now to 8,573,104 (+147,768 for the fight). Two builds are the same bytes.
 - **Sizes** (measured on the renders, outline included; origin at the feet): monster 3.66 m (about 3.7 m) high, 2.55 m wide from the front
   (2.9 m at an angle), 2.75 m deep: 117 x 82 points; marauder 64 points (2.0 m); bird 3.04 m of wing span, 1.27 m high, 98 x 40 points
   (glide; wings up 58 points high, wings down 40, perched 42 high and 35 to 69 wide), its origin at its lowest point, so with the
   lift of 40 units (`s_thing_kind`) it floats from 40 to 81 units over the floor (to 98 with the wings up, plus the swing of 6);
-  corpse 61 x 13 points; loot 24 x 19.
+  corpse 61 x 13 points; loot 24 x 19; bomb 26 x 26, mega_bomb 37 x 34, mine 36 x 15 (drawn at twice their true size, see "Deployables"; a theme PWAD is now 8,820,647 bytes with the faces of "Rubble").
 - **Tones.** The monster is the dark one: its body is the navy of the lines (40 percent of its points; the marauder 16),
   limbs and armour the tower's `y1` and `y0`; its mouth is navy with teeth and its eyes in the tone of `own` (yellow or
   orange: bright in every theme), so the face holds in all three themes. A darker tone than the navy does not exist in the
@@ -720,7 +720,7 @@ it into the PPM, the window gives it to SDL), so they look the same in every the
   library**: `doomgeneric/pov_hud_font.h` holds coverage tables (0..255, run-length coded) of 97 glyphs in the sizes 12, 14, 16, 18, 20,
   24 and 28 px, fixed cells (the advance wide, ascent + descent high: 12 x 27 at 20 px). At run time the largest table whose cell is not
   higher than the line height is used (a line lower than the smallest cell: the smallest table, the panel as high as its cell); the
-  glyph sits vertically centred in the panel.
+  glyph sits vertically centred in the panel. The font tables are under the SIL OFL 1.1 and are compiled into the GPL-2.0 program; the licence text is shipped with every archive (bundling "with any software", OFL 1.1 no. 2).
 - **Making the tables again** (only for a new font version or size): `bash scripts/download-jetbrainsmono.sh` (pinned URL and SHA-256;
   `assets/fonts/` is not checked in), then `python3 tools/make_hud_font.py --version 2.304` (needs PIL, which the program does not).
   The header is checked in.

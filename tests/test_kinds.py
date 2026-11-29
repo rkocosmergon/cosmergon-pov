@@ -111,6 +111,7 @@ class Capabilities(unittest.TestCase):
         "fight": ("thing 1 marauder 5 5 0\nthing 2 bird 6 5 0\nthing 3 monster 7 5 0\nshot 1 90\nshot 2 0\nshot 3 -45\nhit 1\nhit 2\n"
                   "hit 3\n"),
         "fall": "cam 5 5 0 -41\ncam 5 5 0 128\nthing 1 marauder 5 5 0 -2048\nthing 2 monster 6 5 0 128\nthing 3 bird 7 5 0 -1\n",
+        "hud": "hud do gathering spores\nhud on on ion-blade's field\nhud where level 95 - n\nhud say hello there\nhud say\n",
         "kinds": "thing 1 monster 5 5 0\nthing 2 bird 6 5 0\nthing 3 corpse 7 5 0\nthing 4 marauder 8 5 0\nthing 5 loot 9 5 0\n",
     }
 

@@ -268,6 +268,10 @@ static void drain_events(void)
         {
             s_stop = 1;
         }
+        else if (event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_h && event.key.repeat == 0)
+        {
+            POV_ControlToggleHud();
+        }
         else if (event.type == SDL_WINDOWEVENT
                  && (event.window.event == SDL_WINDOWEVENT_EXPOSED
                      || event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED))

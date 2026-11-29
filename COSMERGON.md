@@ -236,6 +236,7 @@ The file `capabilities` next to the program (built by `make -f Makefile.headless
 | `below` | `below <k> row`, `below <k> cell`, `below <k> thing`, `below <k> gone`, `below <k> clear` ("Holes and the levels below") |
 | `fight` | `shot <id> <angle>`, `hit <id>`; the marauder's walking cycle needs no line but belongs to the word ("Walking and fighting") |
 | `fall` | the optional last number of `cam` and `thing`, the height of the feet ("Falling") |
+| `hud` | `hud do <text>`, `hud on <text>`, `hud where <text>`, `hud say <text>` ("HUD") |
 
 **A bridge sends the lines of a word only when the word is in that file** (a missing file: none of them). An older program
 rejects such a line as a whole (counted, harmless), but the picture would lack what the line means. `tests/test_kinds.py` holds
@@ -638,6 +639,31 @@ reference `out/old/pov-before-fall`).
   the field change, the fall look and its 14 steps (proved with a theme whose strip starts with the fall look), a thing that does not sink does not fall, the
   glide of a thing, a thing in a hole seen and one deep under it hidden by the rim, one on the hole as before, the levels below behind it, a thing under a floor that is no
   hole hidden, the rejected lines, the program without the word, the byte-equal pictures without z.
+
+## HUD
+
+Four texts on the picture, set by the bridge (capability word `hud`):
+
+| Line | Place |
+|---|---|
+| `hud do <text>` | first line, top left |
+| `hud on <text>` | second line, top left |
+| `hud where <text>` | top right, right-aligned |
+| `hud say <text>` | one line, bottom centre |
+
+- `<text>` is the **rest of the line** after the slot word (it has spaces), printable ASCII 0x20-0x7E. At most 40 characters are
+  shown; longer text is cut to 40. A line with any other byte (control, 0x7F, tab, 0x80 and up) is rejected as a whole (counted,
+  no crash). An empty text (`hud say` with nothing after it) clears that element. A line is at most 255 bytes like every line.
+- The text is drawn with the game's own font (the `STCFN` patches `M_WriteText` uses), converted to uppercase first. A character
+  the font lacks (the font runs from `!` to `_`) is a gap of 4 points. Small margin (4 points), a one-point shadow in the darkest
+  colour, no boxes, no bars. From a picture height of 400 the glyphs are scaled by whole points.
+- `say` stays 6 s (210 steps, `POV_HUD_SAY_STEPS`) and then is not drawn (no fade). A new `say` replaces the old one and restarts
+  the time. Blocking mode: every picture is one step, so `next 210` is 6 s. Live, the picture after the time is drawn at once.
+- **Key `H`** in the window program hides all four elements and shows them again (`doomgeneric_pov.c`, `POV_ControlToggleHud`).
+  The headless program gets no keys; there the key does nothing, so nothing tests it.
+- `make -f Makefile.headless NO_HUD=1` builds a program without the HUD (`-DPOV_NO_HUD`): `hud` lines are unknown lines, the
+  capabilities file has no `hud`, key H does nothing.
+- Tests: `python3 -m unittest tests.test_hud` (not covered: key H, see above).
 
 ## The sky (package P7)
 

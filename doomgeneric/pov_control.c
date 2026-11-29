@@ -29,6 +29,8 @@
 #include "doomstat.h"
 #include "d_loop.h"
 #include "g_game.h"
+#include "hu_stuff.h"
+#include "i_swap.h"
 #include "i_system.h"
 #include "i_video.h"
 #include "info.h"
@@ -43,6 +45,7 @@
 #include "r_state.h"
 #include "r_things.h"
 #include "tables.h"
+#include "v_patch.h"
 #include "w_wad.h"
 #include "z_zone.h"
 
@@ -217,6 +220,15 @@ enum { LOOK_GLIDE = 0, LOOK_UP = 1, LOOK_DOWN = 2, LOOK_PERCHED = 3, LOOKS = 4 }
 #define POV_FIGHT_ON 1
 #endif
 #define POV_MS_STEPS(ms)   (((ms) * POV_STEPS_PER_SEC + 500) / 1000)
+// The HUD (COSMERGON.md, "HUD"). Built with -DPOV_NO_HUD the program has no `hud` lines (unknown lines) and no key H, and the
+// capabilities file lacks the word `hud` (Makefile.headless NO_HUD=1).
+#ifdef POV_NO_HUD
+#define POV_HUD_ON 0
+#else
+#define POV_HUD_ON 1
+#endif
+#define POV_HUD_CHARS     40                    // characters shown of a text; longer text is cut
+#define POV_HUD_SAY_STEPS POV_MS_STEPS(6000)    // `say` is shown this long (6 s), then it is gone
 // Falling (COSMERGON.md, "Falling"). Built with -DPOV_NO_FALL the program has no height of the feet: `cam` and `thing` take no z, and
 // the capabilities file lacks the word `fall` (Makefile.headless NO_FALL=1).
 #ifdef POV_NO_FALL
@@ -1133,6 +1145,155 @@ static void overlay_apply(void)
     pov_over_n = 0;
 }
 
+// ---------------------------------------------------------------------------------------
+// The HUD: four texts the bridge sets (`hud do|on|where|say <text>`), drawn with the font of the game's own menu (hu_font, the
+// STCFN patches, uppercase; what the font lacks is a gap of 4 points, as M_WriteText does it) on the finished picture.
+// ---------------------------------------------------------------------------------------
+extern patch_t *hu_font[HU_FONTSIZE];     // hu_stuff.c
+
+enum { HUD_DO = 0, HUD_ON = 1, HUD_WHERE = 2, HUD_SAY = 3, HUD_SLOTS = 4 };
+static char s_hud_text[HUD_SLOTS][POV_HUD_CHARS + 1];
+static unsigned long s_hud_say_until = 0;       // `say` is shown while the clock is before this
+static int s_hud_say_drawn = 0;                 // the last picture showed the say (live: it is due a picture when it ends)
+static int s_hud_hidden = 0;                    // key H
+
+static void hud_set(int slot, const char *text)
+{
+    memcpy(s_hud_text[slot], text, strlen(text) + 1);
+    if (slot == HUD_SAY)
+    {
+        s_hud_say_until = s_step + POV_HUD_SAY_STEPS;
+    }
+    s_dirty = 1;
+}
+
+void POV_ControlToggleHud(void)
+{
+    if (POV_HUD_ON)
+    {
+        s_hud_hidden = !s_hud_hidden;
+        s_dirty = 1;
+    }
+}
+
+// The glyph of `ch` or NULL (a gap): uppercase first, then the font's range.
+static const patch_t *hud_glyph(char ch)
+{
+    const int c = toupper((unsigned char)ch) - HU_FONTSTART;
+
+    return c < 0 || c >= HU_FONTSIZE ? NULL : hu_font[c];
+}
+
+static int hud_width(const char *text, int scale)
+{
+    int w = 0;
+
+    for (; *text != '\0'; text++)
+    {
+        const patch_t *g = hud_glyph(*text);
+
+        w += (g != NULL ? SHORT(g->width) : 4) * scale;
+    }
+    return w;
+}
+
+// One glyph at (x, y) in the picture (stride pov_view_w), scaled by whole points; `index` < 0 keeps the patch's own colours.
+static unsigned char s_hud_grey[256];      // the font's colours as light greys (built in hud_draw)
+
+static void hud_put(const patch_t *g, int x, int y, int scale, int index)
+{
+    int col, row, sx, sy;
+
+    for (col = 0; col < SHORT(g->width); col++)
+    {
+        const column_t *column = (const column_t *)((const byte *)g + LONG(g->columnofs[col]));
+
+        while (column->topdelta != 0xff)
+        {
+            const byte *src = (const byte *)column + 3;
+
+            for (row = 0; row < column->length; row++)
+            {
+                for (sy = 0; sy < scale; sy++)
+                {
+                    for (sx = 0; sx < scale; sx++)
+                    {
+                        const int px = x + col * scale + sx, py = y + (column->topdelta + row) * scale + sy;
+
+                        if (px >= 0 && px < pov_view_w && py >= 0 && py < pov_view_h)
+                        {
+                            I_VideoBuffer[(size_t)py * pov_view_w + px] = (unsigned char)(index >= 0 ? index : s_hud_grey[src[row]]);
+                        }
+                    }
+                }
+            }
+            column = (const column_t *)((const byte *)column + column->length + 4);
+        }
+    }
+}
+
+// A text with a one-point shadow of the darkest colour (to be read on any wall), starting at x.
+static void hud_text(const char *text, int x, int y, int scale)
+{
+    const int dark = POV_DarkestIndex();
+    int pass;
+
+    for (pass = 0; pass < 2; pass++)
+    {
+        int cx = x + (pass == 0 ? scale : 0);
+        const char *t;
+
+        for (t = text; *t != '\0'; t++)
+        {
+            const patch_t *g = hud_glyph(*t);
+
+            if (g == NULL)
+            {
+                cx += 4 * scale;
+                continue;
+            }
+            hud_put(g, cx, y + (pass == 0 ? scale : 0), scale, pass == 0 ? dark : -1);
+            cx += SHORT(g->width) * scale;
+        }
+    }
+}
+
+static void hud_draw(void)
+{
+    const int scale = pov_view_h >= 400 ? pov_view_h / 200 : 1;
+    const int margin = 4 * scale, line = 10 * scale;
+    const int say_on = s_hud_text[HUD_SAY][0] != '\0' && s_step < s_hud_say_until;
+
+    int k;
+
+    s_hud_say_drawn = 0;
+    if (!POV_HUD_ON || s_hud_hidden)
+    {
+        return;
+    }
+    for (k = 0; k < 256; k++)
+    {
+        s_hud_grey[k] = (unsigned char)POV_LightGreyOf(k);
+    }
+    if (s_hud_text[HUD_DO][0] != '\0')
+    {
+        hud_text(s_hud_text[HUD_DO], margin, margin, scale);
+    }
+    if (s_hud_text[HUD_ON][0] != '\0')
+    {
+        hud_text(s_hud_text[HUD_ON], margin, margin + line, scale);
+    }
+    if (s_hud_text[HUD_WHERE][0] != '\0')
+    {
+        hud_text(s_hud_text[HUD_WHERE], pov_view_w - margin - hud_width(s_hud_text[HUD_WHERE], scale), margin, scale);
+    }
+    if (say_on)
+    {
+        hud_text(s_hud_text[HUD_SAY], (pov_view_w - hud_width(s_hud_text[HUD_SAY], scale)) / 2, pov_view_h - margin - 8 * scale, scale);
+        s_hud_say_drawn = 1;
+    }
+}
+
 // The frame of a kind's sprite and the height over its floor that a thing shows at `step`. A flier perched is on the floor;
 // in the air it beats its wings, floats at its lift and swings up and down by a few units; landing and take-off are eased.
 static void thing_look(const pov_thing_t *t, unsigned long step, int *look, int *lift)
@@ -1348,7 +1509,7 @@ static void commit(void)
 // ---------------------------------------------------------------------------------------
 // Parser: one line -> one validated command. Nothing is applied before the whole line is valid.
 // ---------------------------------------------------------------------------------------
-typedef enum { OP_CELL, OP_ROW, OP_THING, OP_GONE, OP_SHOT, OP_HIT, OP_CAM, OP_LIGHT, OP_NEXT, OP_SIZE, OP_ORIGIN, OP_DAYTIME, OP_CLOUDS, OP_WORLD, OP_CUBE, OP_NOCUBE, OP_SHAFT, OP_BELOW_ROW, OP_BELOW_CELL, OP_BELOW_THING, OP_BELOW_GONE, OP_BELOW_CLEAR, OP_QUIT } op_t;
+typedef enum { OP_CELL, OP_ROW, OP_THING, OP_GONE, OP_SHOT, OP_HIT, OP_CAM, OP_LIGHT, OP_NEXT, OP_SIZE, OP_ORIGIN, OP_DAYTIME, OP_CLOUDS, OP_WORLD, OP_CUBE, OP_NOCUBE, OP_SHAFT, OP_BELOW_ROW, OP_BELOW_CELL, OP_BELOW_THING, OP_BELOW_GONE, OP_BELOW_CLEAR, OP_HUD, OP_QUIT } op_t;
 
 typedef struct
 {
@@ -1360,6 +1521,7 @@ typedef struct
     int    w[4];                       // world: cube x, y, z, level; cube: x, y, z, dim
     double x, y, angle;
     unsigned char row[POVC_GRID];
+    char   text[POV_HUD_CHARS + 1];     // hud: the text, cut to POV_HUD_CHARS
 } command_t;
 
 static int parse_double(const char *tok, double *out)
@@ -1684,6 +1846,60 @@ static const char *parse_line(const unsigned char *line, size_t len, command_t *
         buf[i] = (char)ch;
     }
     buf[len] = '\0';
+
+    if (POV_HUD_ON && strncmp(buf, "hud ", 4) == 0)
+    {
+        static const char *const slots[4] = { "do", "on", "where", "say" };
+        char *word = buf + 4;
+        char *rest;
+        size_t n;
+        int k;
+
+        while (*word == ' ')
+        {
+            word++;
+        }
+        rest = word;
+        while (*rest != '\0' && *rest != ' ')
+        {
+            rest++;
+        }
+        n = (size_t)(rest - word);
+        while (*rest == ' ')
+        {
+            rest++;
+        }
+        for (k = 0; k < 4; k++)
+        {
+            if (strlen(slots[k]) == n && strncmp(word, slots[k], n) == 0)
+            {
+                break;
+            }
+        }
+        if (k == 4)
+        {
+            return "hud needs do, on, where or say, then the text";
+        }
+        if (strchr(rest, '\t') != NULL)
+        {
+            return "hud text: printable ASCII only";
+        }
+        memset(c, 0, sizeof(*c));
+        c->op = OP_HUD;
+        c->a = k;
+        n = strlen(rest);
+        while (n > 0 && rest[n - 1] == ' ')
+        {
+            n--;
+        }
+        if (n > POV_HUD_CHARS)
+        {
+            n = POV_HUD_CHARS;
+        }
+        memcpy(c->text, rest, n);
+        c->text[n] = '\0';
+        return NULL;
+    }
 
     p = buf;
     for (;;)
@@ -2039,6 +2255,9 @@ static void apply(const command_t *c)
     }
     case OP_CAM:
         camera_place(to_fixed_world(c->x), to_fixed_world(c->y), to_bam(c->angle), c->z);
+        break;
+    case OP_HUD:
+        hud_set(c->a, c->text);
         break;
     case OP_LIGHT:
         for (i = 0; i < numsectors; i++)
@@ -3199,6 +3418,7 @@ static void render_frame(void)
         outline_pass();
     }
     overlay_apply();
+    hud_draw();
     s_dirty = 0;
     // blocking: the window's snap ends with the first frame (a `next` ends a picture); live it ends in the
     // tick, when the filling has had its time (POV_ControlTick)
@@ -3248,6 +3468,10 @@ void POV_ControlTick(void)
         }
     }
     pump();
+    if (s_live && s_hud_say_drawn && s_step >= s_hud_say_until)
+    {
+        s_dirty = 1;        // the say's time is over: one more picture without it
+    }
     if (s_live && s_moving_n > 0 && s_step != s_drawn_step)
     {
         s_dirty = 1;        // something travels and the clock moved: the next picture

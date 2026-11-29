@@ -64,6 +64,9 @@ void POV_ControlTick(void);
 // True once `quit` or end of input was reached and nothing is left to draw.
 int POV_ControlDone(void);
 
+// Platform layer: key H, shows or hides the HUD (COSMERGON.md, "HUD"). Nothing in a build with -DPOV_NO_HUD.
+void POV_ControlToggleHud(void);
+
 // Prints "control: lines=<n> rejected=<m>" (once).
 void POV_ControlSummary(FILE *out);
 

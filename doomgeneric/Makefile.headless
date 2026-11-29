@@ -54,6 +54,15 @@ OUTPUT:=$(OUTPUT)-nofall
 CAPS:=$(CAPS)-nofall
 endif
 
+# make -f Makefile.headless NO_HUD=1 builds a program without the HUD (`hud` lines are unknown lines; the word `hud` is not in its
+# capabilities; own build directory and binary). Alone: with NO_FIGHT or NO_FALL the capabilities file keeps those words' own rule.
+ifeq ($(NO_HUD),1)
+CFLAGS+=-DPOV_NO_HUD
+OBJDIR:=$(OBJDIR)-nohud
+OUTPUT:=$(OUTPUT)-nohud
+CAPS:=$(CAPS)-nohud
+endif
+
 include pov_sources.mk
 SRC_DOOM = $(POV_CORE) doomgeneric_headless.o
 OBJS += $(addprefix $(OBJDIR)/, $(SRC_DOOM))
@@ -64,7 +73,7 @@ all: $(OUTPUT) $(CAPS)
 
 clean:
 	rm -rf $(OBJDIR)
-	rm -f $(OUTPUT) capabilities capabilities-nofight capabilities-nofall
+	rm -f $(OUTPUT) capabilities capabilities-nofight capabilities-nofall capabilities-nohud
 
 # The words of the control lines this build accepts, next to the program: a bridge sends a newer line only
 # when its word is listed (COSMERGON.md, "Capabilities"). tests/test_kinds.py holds the file and the code together.
@@ -79,6 +88,10 @@ capabilities-nofight: pov_capabilities.txt
 capabilities-nofall: pov_capabilities.txt
 	@echo [Writing $@]
 	$(VB)grep -v '^fall$$' pov_capabilities.txt > $@
+
+capabilities-nohud: pov_capabilities.txt
+	@echo [Writing $@]
+	$(VB)grep -v '^hud$$' pov_capabilities.txt > $@
 
 capabilities-nofight-nofall: pov_capabilities.txt
 	@echo [Writing $@]

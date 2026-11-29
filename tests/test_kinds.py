@@ -1,6 +1,6 @@
 # Copyright (C) 2026 RKO Consult UG (haftungsbeschraenkt)
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Tests of the thing kinds `marauder`, `loot`, `monster`, `bird`, `corpse` and of the `capabilities` file
+"""Tests of the thing kinds `marauder`, `loot`, `monster`, `bird`, `corpse`, `bomb`, `mega_bomb`, `mine` and of the `capabilities` file
 (doomgeneric/pov_control.c `s_thing_kind`, doomgeneric/pov_capabilities.txt; COSMERGON.md, "Capabilities").
 
     python3 -m unittest tests.test_kinds
@@ -105,6 +105,8 @@ class Capabilities(unittest.TestCase):
         "world": "world 0 0 0 0 128\ncube 1 1 0 0 128\nnocube 1\n",
         "ring": "cell 3 3 ring\ncell 4 3 alcove\ncell 5 3 shaftlo\ncell 6 3 shafthi\nrow 4 RKPQ" + "." * 44 + "\n",
         "shaft": "cell 9 3 shaftlo\ncell 10 3 shafthi\nshaft 9 3 -64\nshaft 10 3 100\nshaft 9 3 0\n",
+        "rubble": "cell 3 3 rubble\ncell 4 3 tower_down\nrow 4 ru" + "." * 46 + "\n",
+        "deployable": "thing 1 bomb 5 5 0\nthing 2 mega_bomb 6 5 0\nthing 3 mine 7 5 0\nthing 3 bomb 7 5 0\n",
         "hole": "cell 3 3 hole\nrow 4 H" + "." * 47 + "\n",
         "below": ("below 1 row 3 H" + "." * 47 + "\nbelow 1 cell 3 4 hole\nbelow 16 thing 255 monster 5 5 0\nbelow 2 gone 255\n"
                   "below 16 clear\n"),
@@ -143,9 +145,9 @@ class Capabilities(unittest.TestCase):
 
 
 class Table(unittest.TestCase):
-    def test_the_five_kinds_and_their_lumps(self):
+    def test_the_eight_kinds_and_their_lumps(self):
         rows = table()
-        self.assertEqual([r[0] for r in rows], ["marauder", "loot", "monster", "bird", "corpse"])
+        self.assertEqual([r[0] for r in rows], ["marauder", "loot", "monster", "bird", "corpse", "bomb", "mega_bomb", "mine"])
         lumps = iwad_lumps()
         for name, sprite, frame, _lift in rows:
             letter = chr(ord("A") + frame)
@@ -165,6 +167,27 @@ class Table(unittest.TestCase):
         self.assertGreater(lift, 0)
         for n in ("marauder", "monster", "corpse", "loot"):
             self.assertEqual(by[n][3], 0)
+
+
+class Deployables(unittest.TestCase):
+    KINDS = ("bomb", "mega_bomb", "mine")
+
+    def test_each_is_accepted_changes_the_picture_and_differs_from_the_others(self):
+        base = frame_of("next\n")
+        frames = {k: frame_of(thing(k) + "next\n") for k in self.KINDS}
+        for kind, frame in frames.items():
+            self.assertNotEqual(frame, base, kind)
+        self.assertEqual(len(set(frames.values())), len(self.KINDS))
+
+    def test_they_lie_on_the_floor_and_look_the_same_from_every_side(self):
+        a = {k: frame_of(thing(k, 0) + "next\n") for k in self.KINDS}
+        for kind in self.KINDS:
+            self.assertEqual(frame_of(thing(kind, 123) + "next\n"), a[kind], kind)
+            self.assertEqual(table_row(kind)[3], 0, "on the floor")
+
+
+def table_row(name):
+    return [r for r in table() if r[0] == name][0]
 
 
 class Looks(unittest.TestCase):

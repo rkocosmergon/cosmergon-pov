@@ -82,7 +82,27 @@ class Generator(unittest.TestCase):
             self.assertEqual(len(lumps["POVTHEME"]), 520)
             self.assertEqual(len(lumps["POVX"]), 2056)
             self.assertEqual(len(lumps["POVINK"]), 520)
+            self.assertEqual(len(lumps["POVRUB"]), 776)
+            for sprite in ("BAR1A0", "FCANA0", "SMITA0"):
+                self.assertIn(sprite, lumps)
+            for name in ("LU00", "LU01", "LD00"):
+                self.assertEqual(len(lumps[name]), 65536)
             self.assertEqual(lumps["TEXTURE2"], struct.pack("<i", 0))
+
+    def test_two_builds_of_a_theme_are_the_same_bytes(self):
+        for name in make_theme.THEMES:
+            self.assertEqual(make_theme.wad_bytes(make_theme.build_theme(name)), make_theme.wad_bytes(make_theme.build_theme(name)))
+
+    def test_the_surface_templates_are_made_from_their_tool_deterministically(self):
+        import tempfile
+        import make_surfaces
+        src = os.environ.get("POV_SURFACE_RENDERS")
+        if not src or not os.path.isdir(src):
+            self.skipTest("no renders (POV_SURFACE_RENDERS): the templates in assets/surfaces/ are the source")
+        with tempfile.TemporaryDirectory() as out:
+            for path in make_surfaces.make_templates(src, out):
+                with open(path, "rb") as a, open(make_surfaces.template_path(os.path.basename(path)[:-4]), "rb") as b:
+                    self.assertEqual(a.read(), b.read(), path)
 
     def test_colormap_does_not_dim(self):
         # every light row is the identity except the lines ("twins"), which fold to their surface, the small

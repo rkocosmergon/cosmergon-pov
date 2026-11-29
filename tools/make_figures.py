@@ -7,7 +7,7 @@
 
 Only needed to change the figures; `tools/make_theme.py` builds a theme from the templates alone.
 
-<picture-dir> holds one folder per kind (marauder, monster, bird, corpse, loot) with the rendered pictures: 8 directions
+<picture-dir> holds one folder per kind (marauder, monster, bird, corpse, loot; bomb, mega_bomb, mine, in `hz-<kind>`) with the rendered pictures: 8 directions
 `<frame>_dir0.png` .. `_dir7.png` (direction 0 = the figure faces the viewer, 1 = it turns towards the viewer's right, and so
 on counter-clockwise seen from above; a single `idle_dir0.png` for corpse and loot), RGBA, transparent background, orthographic,
 160 render points to the metre, the figure's origin 16 points above the bottom edge. The figures are our own work, made as
@@ -57,6 +57,12 @@ MONSTER = {(44, 33, 65): "navy", (22, 16, 33): "navy", (77, 60, 100): ("tower", 
 BIRD = {(41, 39, 59): ("tower", "y1"), (77, 69, 104): ("tower", "y0"), (124, 115, 144): ("tower", "t0"),
         (183, 162, 61): ("own", "t0"), (174, 137, 47): ("wall", "t0"), (93, 87, 86): ("tower", "y0"),
         (255, 237, 160): ("own", "t0")}
+# the deployables: the body of a bomb and a mine is grey metal (the tower's tones), a mega bomb's warhead and a mine's tips are
+# red-orange (the wall's tones, as the loot's red); the lightest points are the tower's top
+BOMB = {(84, 84, 102): ("tower", "y0"), (87, 89, 102): ("tower", "y0"), (60, 66, 78): ("tower", "y1"),
+        (72, 84, 102): ("tower", "y1"), (78, 84, 102): ("tower", "y0"), (102, 108, 120): ("tower", "t0"),
+        (108, 108, 120): ("tower", "t0"), (96, 102, 114): ("tower", "t0"), (162, 102, 66): ("wall", "t0"),
+        (150, 102, 78): ("wall", "t0"), (156, 102, 72): ("wall", "t0"), (132, 102, 96): ("wall", "t1")}
 # kind -> (picture name pattern, table); directions 0..7 where the pattern has %d. A tuple of patterns: one look each, in the
 # order of the frames (the bird: glide, wings up, wings down, perched, attack; the marauder: idle, walk 0..5, fire, hit, fall),
 # written as one strip per direction
@@ -67,7 +73,12 @@ KINDS = {
     "bird": (("glide_dir%d.png", "flap_a_dir%d.png", "flap_b_dir%d.png", "sit_dir%d.png", "attack_dir%d.png"), BIRD),
     "corpse": ("idle_dir0.png", DARK),
     "loot": ("idle_dir0.png", LOOT),
+    "bomb": ("idle_dir0.png", BOMB),
+    "mega_bomb": ("idle_dir0.png", BOMB),
+    "mine": ("idle_dir0.png", BOMB),
 }
+# the workshop's folder of a kind where it is not the kind's name
+FOLDER = {"bomb": "hz-bomb", "mega_bomb": "hz-mega_bomb", "mine": "hz-mine"}
 
 
 def target_index(target) -> int:
@@ -170,7 +181,7 @@ def make_templates(picture_dir: str, out_dir: str, only=None) -> list[str]:
         for direction in range(8) if rotations else (0,):
             looks = []
             for one in patterns:
-                width, height, rgba = figures.read_png(os.path.join(picture_dir, kind, one % direction if rotations else one))
+                width, height, rgba = figures.read_png(os.path.join(picture_dir, FOLDER.get(kind, kind), one % direction if rotations else one))
                 grid, origin, foot = reduce_picture(width, height, rgba, table)
                 thin_edge(grid)
                 looks.append(crop(grid, origin, foot))

@@ -33,6 +33,10 @@ KINDS = {
     "bird": ("HEAD", "A", 8),
     "corpse": ("POL5", "A", 0),
     "loot": ("BPAK", "A", 0),
+    # the things the bridge tells a program with `deployable` (COSMERGON.md, "Deployables"): one look from every side
+    "bomb": ("BAR1", "A", 0),
+    "mega_bomb": ("FCAN", "A", 0),
+    "mine": ("SMIT", "A", 0),
 }
 
 # kind -> number of looks (frames A, B, ...) per rotation where it is more than one. The bird has four: A glide (wings

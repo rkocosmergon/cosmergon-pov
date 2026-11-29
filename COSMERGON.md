@@ -148,9 +148,9 @@ corner; angles in degrees, 0 = east, counter-clockwise.
 
 | Line | Meaning | Limits |
 |---|---|---|
-| `cell <x> <y> <kind>` | kind of one cell: `empty`, `cell`, `wall`, `tower`, `own` (capability `own`), with the capability `ring` the kinds of the field's rim `ring`, `alcove`, `shaftlo`, `shafthi` ("The field's rim"), and with the capability `hole` the kind `hole` ("Holes and the levels below") | x, y integers 0..47 |
-| `row <y> <48 characters>` | a whole row, west to east: `.` empty, `#` cell, `=` wall, `T` tower, `O` own, and with the capability `ring` `R` ring, `K` alcove, `P` shaftlo, `Q` shafthi, and with the capability `hole` `H` hole | exactly 48 characters |
-| `thing <id> <kind> <x> <y> <angle> [<z>]` | places or moves a thing: `marauder`, `loot`, and with the capability `kinds` `monster`, `bird`, `corpse` ("Thing kinds"); with the capability `fall` a sixth number, the height of its feet over the floor ("Falling") | id 0..255; 0 <= x, y < 48; angle within +-1,000,000; z integer -2048..128 |
+| `cell <x> <y> <kind>` | kind of one cell: `empty`, `cell`, `wall`, `tower`, `own` (capability `own`), with the capability `ring` the kinds of the field's rim `ring`, `alcove`, `shaftlo`, `shafthi` ("The field's rim"), with the capability `hole` the kind `hole` ("Holes and the levels below"), and with the capability `rubble` the kinds `rubble`, `tower_down` ("Rubble") | x, y integers 0..47 |
+| `row <y> <48 characters>` | a whole row, west to east: `.` empty, `#` cell, `=` wall, `T` tower, `O` own, and with the capability `ring` `R` ring, `K` alcove, `P` shaftlo, `Q` shafthi, with the capability `hole` `H` hole, and with the capability `rubble` `r` rubble, `u` tower_down | exactly 48 characters |
+| `thing <id> <kind> <x> <y> <angle> [<z>]` | places or moves a thing: `marauder`, `loot`, and with the capability `kinds` `monster`, `bird`, `corpse` ("Thing kinds"), with the capability `deployable` `bomb`, `mega_bomb`, `mine` ("Deployables"); with the capability `fall` a sixth number, the height of its feet over the floor ("Falling") | id 0..255; 0 <= x, y < 48; angle within +-1,000,000; z integer -2048..128 |
 | `gone <id>` | removes a thing (unknown id: nothing happens) | id 0..255 |
 | `shot <id> <angle>` | the thing fires along the angle (a marauder: 300 ms of its fire look, a muzzle flash and a trace; a bird: 300 ms of its attack; a monster: the trace only); capability `fight` ("Walking and fighting") | id of a thing that was placed (else rejected), angle as for `thing` |
 | `hit <id>` | the thing is hit (a marauder: 250 ms of its hit look; the others show nothing new); capability `fight` | id of a thing that was placed (else rejected) |
@@ -215,6 +215,9 @@ without one they are Freedoom's and stand in (table `s_thing_kind`: name, sprite
 | `monster` | `BOSS` A (8 rotations) | radius 0.9 m, the largest | on the floor |
 | `bird` | `HEAD` A..D (8 rotations; A only without a theme) | radius 0.8 m | flies while its position changes: origin 40 units over the floor, swinging by 6 units, wings beating; perches on the floor when it stands ("Flying and perching") |
 | `corpse` | `POL5` A (a pool of blood without a theme; a fallen marauder with one), one look | lies | on the floor, does not turn: the angle (always 0 from the bridge) changes nothing |
+| `bomb` | `BAR1` A (the barrel without a theme), one look | 13 x 13 points (0.4 m) | on the floor, does not turn |
+| `mega_bomb` | `FCAN` A (the burning barrel without a theme), one look | 18 x 17 points | on the floor, does not turn |
+| `mine` | `SMIT` A (the stalagmite without a theme), one look | 18 x 8 points | on the floor, does not turn |
 
 Every thing's z follows the floor of its cell in every drawn frame (`commit()`), a floating one adds its lift, so a bird over
 a rising or sinking cell rises and sinks with it (a bird that stands is on that floor, see "Flying and perching"). An unknown kind is rejected as before; ids 0..255 and the limit of things
@@ -235,6 +238,8 @@ The file `capabilities` next to the program (built by `make -f Makefile.headless
 | `kinds` | the thing kinds `monster`, `bird`, `corpse` |
 | `ring` | the cell kinds `ring`, `alcove`, `shaftlo`, `shafthi`, the row characters `R`, `K`, `P`, `Q` ("The field's rim") |
 | `shaft` | `shaft <x> <y> <height>` ("The field's rim") |
+| `rubble` | the cell kinds `rubble`, `tower_down`, the row characters `r`, `u` ("Rubble") |
+| `deployable` | the thing kinds `bomb`, `mega_bomb`, `mine` ("Deployables") |
 | `hole` | the cell kind `hole`, the row character `H` ("Holes and the levels below") |
 | `below` | `below <k> row`, `below <k> cell`, `below <k> thing`, `below <k> gone`, `below <k> clear` ("Holes and the levels below") |
 | `fight` | `shot <id> <angle>`, `hit <id>`; the marauder's walking cycle needs no line but belongs to the word ("Walking and fighting") |
@@ -428,6 +433,47 @@ sector has no thin wall.
 - Measure: `python3 tools/measure_rim.py [--bin ...]`.
 - Tests: `python3 -m unittest tests.test_ring tests.test_kinds`.
 
+## Rubble
+
+A wall that a bomb has broken and a tower that is out of function are, for the server, ground one sees over and walks over
+(`feste_objekte.py` counts only edges and towers in function as solid: one source for the bodies and the sight). So the
+program draws them as **low floors**, not as obstacles. Capability `rubble`:
+
+- **Kinds** `rubble` (row character `r`, a wall blown up) and `tower_down` (`u`, the stump of a tower out of function): a cell of
+  the height `POV_H_RUBBLE` = **16 units** (`doomgeneric/pov_control.c`; `H_RUBBLE` in `tools/pov_measures.py`, a test holds both
+  equal), under the engine's step of 24 (nothing stops a body, and the program never stops one: the server sends it), and far
+  under the eye (41). The sight goes over it into the room behind (a thing behind a breach is seen, behind a whole wall it is
+  not); the eye stands `POV_H_RUBBLE` higher on it like on any floor. Both kinds have the sky for a ceiling like the wall.
+  The whole edge of a wall is one breach as the server reports it (`active: false` per edge): the bridge sends `r` for it.
+- **Without a theme** they look like the wall and the tower (the IWAD's textures and flats), but low. **With a theme** the lump
+  `POVRUB` (776 bytes, `tools/make_theme.py` `povrub_lump`: `POVU`, version 1, then for `rubble` and `tower_down` 16 slots of the
+  texture of the east/west edge, of the north/south edge and the flat) names their faces: a heap of broken wall in two looks
+  a and b (a slot per look, the cell's world position `cell_hash` chooses, so a cell keeps its look when the window moves) and a
+  stump of the tower. A theme without the lump shows them like wall and tower. Without the characters `r`, `u` and the kinds a
+  picture is byte for byte that of the build before (`tests/test_rubble.py`, `Unchanged`, reference build in `POV_OLD_BIN`).
+- **Surface templates** `assets/surfaces/{rubble_a,rubble_b,tower_down}-{top,side}.png`: own work of the project, made in the
+  graphics workshop as 3D models (like the figures, "Own figures"): the heaps from the workshop's `schutt_a`/`schutt_b`, the stump
+  from a new `turm_stumpf`, rendered from above over one cell (256 x 256 points, 2 to the unit) and from the front (2 to the
+  unit, ground at the bottom). 8 bit paletted PNG of palette INDICES of the theme layout like the figures' (value v + 1 is the
+  index v; no transparency: where nothing is rendered the ground shows). A top is 256 x 256, a side holds the lowest
+  `2 * H_RUBBLE` rows only (a wall of 16 units shows nothing above; its first row is the top edge, as the lower texture hangs
+  from the higher floor). The faces `x` of a side are made from its faces `y` (the x tones of the role). The heap takes the
+  role `wall`, the stump the role `tower`; the navy line of the render becomes the line index of the surface it lies on. The
+  intact wall's render (`mauer-*`) is not used: the intact wall has its drawn faces ("Surfaces with life").
+- **Make anew.** `python3 tools/make_surfaces.py <picture-dir>` (folders `schutt_a-top`, `schutt_a-side`, `schutt_b-top`,
+  `schutt_b-side`, `turm_stumpf-top`, `turm_stumpf-side`, each with `idle_dir0.png`); standard library only, deterministic
+  (`POV_SURFACE_RENDERS=<picture-dir>` lets `tests/test_theme.py` compare). A theme is built from the templates alone.
+
+## Deployables
+
+Capability `deployable`: the thing kinds `bomb`, `mega_bomb` and `mine` ("Thing kinds") for a program that has it; the
+bridge sends the line it sends for any thing (`thing <id> bomb <x> <y> 0`). Each is small, lies on the floor and looks the
+same from every side (one look, rotation 0). The figures are the project's own, from the workshop's `hazard_model.py`
+(`bomb`, `mega_bomb`, `mine`), reduced like the others (`tools/make_figures.py`, folders `hz-<kind>`, one picture
+`idle_dir0.png`): templates `assets/figures/{bomb,mega_bomb,mine}-0.png`, the body in the tower's tones, the warhead and the
+tips in the wall's. Sprites `BAR1A0`, `FCANA0`, `SMITA0` (free names, not used by the other kinds; without a theme they are
+the IWAD's barrel, burning barrel and stalagmite).
+
 ## Own figures
 
 The five thing kinds (`marauder`, `monster`, `bird`, `corpse`, `loot`) have figures of their own. A theme carries them as the
@@ -466,6 +512,7 @@ needs neither Blender nor any picture outside this repository. Without a theme t
   layout, and the marauder already uses `y1`, the darkest of the roles. The haze (measured with the monster at 6 to 80 m in
   `wueste`): the navy is not hazed at any distance, `y1` not up to 80 m, the tops `t*` and the `own` tone from about 24 m (one
   step to the horizon colour). A far monster is therefore a dark body with a hazed rim.
+- **The deployables** (`bomb`, `mega_bomb`, `mine`) are three more templates of the same kind ("Deployables").
 - **Make anew.** Render the models (picture folders `marauder`, `monster`, `bird`, `corpse`, `loot` with `idle_dir0..7.png`,
   `walk_0_dir0..7.png` .. `walk_5_dir0..7.png`, `fire_dir0..7.png`, `hit_dir0..7.png` and `fall_dir0..7.png` for the marauder,
   `glide_dir0..7.png`, `flap_a_dir0..7.png`, `flap_b_dir0..7.png`, `sit_dir0..7.png` and `attack_dir0..7.png` for the bird, `idle_dir0.png` for the corpse and

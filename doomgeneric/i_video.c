@@ -494,40 +494,6 @@ int POV_DarkestIndex (void)
     return best;
 }
 
-// cosmergon-pov: the grey of the palette set last (a colour with little saturation) whose brightness is nearest to the brightness
-// (0..255) of the colour `index`, stretched x2.5 (at most white), so the font's dark outline stays dark: the HUD's glyphs (pov_control.c hud_draw).
-int POV_LightGreyOf (int index)
-{
-    // The font's own brightness, stretched (x2.5, at most white): its dark outline stays dark, so a letter keeps its shape.
-    const long lum = (299L * colors[index].r + 587L * colors[index].g + 114L * colors[index].b) / 1000;
-    const int want = lum * 5 / 2 > 255 ? 255 : (int)(lum * 5 / 2);
-    int i, best = 0;
-    int best_d = 1 << 30;
-
-    for (i = 0; i < 256; ++i)
-    {
-        int hi = colors[i].r, lo = colors[i].r;
-        int d;
-
-        if (colors[i].g > hi) hi = colors[i].g;
-        if (colors[i].b > hi) hi = colors[i].b;
-        if (colors[i].g < lo) lo = colors[i].g;
-        if (colors[i].b < lo) lo = colors[i].b;
-        if (hi - lo > 8)
-        {
-            continue;
-        }
-        d = (int)((299L * colors[i].r + 587L * colors[i].g + 114L * colors[i].b) / 1000) - want;
-        d = d < 0 ? -d : d;
-        if (d < best_d)
-        {
-            best_d = d;
-            best = i;
-        }
-    }
-    return best;
-}
-
 // Given an RGB value, find the closest matching palette index.
 
 int I_GetPaletteIndex (int r, int g, int b)

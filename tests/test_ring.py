@@ -122,7 +122,7 @@ class Accepted(unittest.TestCase):
         self.assertEqual(res.summary, (6, 0), res.err)
 
     def test_other_names_and_characters_are_still_rejected(self):
-        res = tc.run("cell 3 3 shaft\ncell 3 3 Ring\nrow 4 X" + "." * 47 + "\nrow 5 r" + "." * 47 + "\nnext\n", wad=MAP)
+        res = tc.run("cell 3 3 shaft\ncell 3 3 Ring\nrow 4 X" + "." * 47 + "\nrow 5 z" + "." * 47 + "\nnext\n", wad=MAP)
         self.assertEqual(res.summary, (5, 4), res.err)
 
     def test_the_shaft_line(self):

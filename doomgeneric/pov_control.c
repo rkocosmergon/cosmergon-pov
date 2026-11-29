@@ -62,6 +62,7 @@ extern int numflats;        // r_data.c: the picture number numflats is the hole
 #define POV_H_CELL    128
 #define POV_H_RING    128           // the field's rim: one storey (4 m)
 #define POV_H_TOWER   147
+#define POV_H_RUBBLE  16            // a wall or a tower blown up: under the engine's step of 24 and far under the eye (tools/pov_measures.py H_RUBBLE)
 #define POV_EYE       41            // eye height above the floor of the cell the camera is in
 #define POV_CELL_SIZE 128           // units
 #define POV_CEIL_SKY    512         // the ceiling of every cell but a recess: the sky
@@ -73,8 +74,9 @@ extern int numflats;        // r_data.c: the picture number numflats is the hole
 
 // The rim ring (COSMERGON.md, "The field's rim"): K_RING is a plain stretch, K_ALCOVE a bunk, K_SHAFT_LO and K_SHAFT_HI the
 // two cells of a shaft portal (the one with the lower world coordinate along the wall, and the other).
+// K_RUBBLE, K_TOWER_DOWN: the floor of a wall and of a tower blown up, low enough to look and walk over ("Rubble").
 // K_HOLE: a floor of no thickness at the height of the empty cell; the levels below show through it ("Holes and the levels below").
-enum { K_EMPTY = 0, K_CELL, K_WALL, K_TOWER, K_OWN, K_RING, K_ALCOVE, K_SHAFT_LO, K_SHAFT_HI, K_HOLE, K_COUNT };
+enum { K_EMPTY = 0, K_CELL, K_WALL, K_TOWER, K_OWN, K_RING, K_ALCOVE, K_SHAFT_LO, K_SHAFT_HI, K_HOLE, K_RUBBLE, K_TOWER_DOWN, K_COUNT };
 
 // Look of each kind. `lower` is the lower wall texture seen on the four edges of a cell of this
 // kind, `flat` its floor (top face). All names exist in freedoom1.wad (tests check this).
@@ -104,6 +106,9 @@ static const struct
     { "shafthi",  "A-BRICK1", "FLAT10", POV_H_EMPTY, "PWX", "PWY", POV_CEIL_SHAFT },
     // the hole: the walls of the empty cell; its floor is no flat (variants: hole_variants), the renderer fills it (r_plane.c)
     { "hole",     "STARTAN3", "FLOOR4_8", POV_H_EMPTY, "PEX", "PEY", POV_CEIL_SKY },
+    // rubble and the stump of a tower: low floors; without the lump POVRUB they look like the wall and the tower they were
+    { "rubble",     "A-BRICK1", "FLAT10",  POV_H_RUBBLE, "PWX", "PWY", POV_CEIL_SKY },
+    { "tower_down", "STONE2",   "FLAT5_4", POV_H_RUBBLE, "PTX", "PTY", POV_CEIL_SKY },
 };
 
 // Things: the sprite and frame of each kind, and how high its origin floats above the floor of its cell
@@ -118,6 +123,8 @@ static const struct
 //                     its lowest point (the loot it carries), so 40 clear of the ground and 95 at the top
 //   corpse    POL5 A  a pool of blood: lies on the floor, one look from every side (the own figure is a fallen marauder)
 //   loot      BPAK A  a backpack
+//   bomb, mega_bomb, mine  BAR1, FCAN, SMIT A  what a program with `deployable` is told about: small, lie on the floor,
+//                     one look from every side (a theme brings their own pictures)
 // The last column is the motion (COSMERGON.md, "Own figures", "Flying and perching"): a flier is in the air while its
 // position changes and perches on the floor when it stands; its table lift is the height of its flight. A walker shows a
 // walking cycle while its position changes (only with the fight, COSMERGON.md, "Walking and fighting").
@@ -135,6 +142,9 @@ static const struct
     { "monster",  SPR_BOSS, 0,  0, MOTION_NONE },
     { "bird",     SPR_HEAD, 0, 40, MOTION_FLIER },
     { "corpse",   SPR_POL5, 0,  0, MOTION_NONE },
+    { "bomb",      SPR_BAR1, 0,  0, MOTION_NONE },
+    { "mega_bomb", SPR_FCAN, 0,  0, MOTION_NONE },
+    { "mine",      SPR_SMIT, 0,  0, MOTION_NONE },
 };
 #define THING_KINDS ((int)(sizeof(s_thing_kind) / sizeof(s_thing_kind[0])))
 
@@ -1651,6 +1661,8 @@ static int kind_from_char(char c)
     case 'P': return K_SHAFT_LO;
     case 'Q': return K_SHAFT_HI;
     case 'H': return K_HOLE;
+    case 'r': return K_RUBBLE;
+    case 'u': return K_TOWER_DOWN;
     default: return -1;
     }
 }
@@ -2811,6 +2823,60 @@ static void hole_variants(void)
     }
 }
 
+// Rubble and the stump of a tower (lump POVRUB, optional): 0..3 "POVU", 4 version (1); then for rubble and tower_down: 16 slots
+// of 3 names (8 bytes each): the wall texture of the east/west edge, of the north/south edge and the flat (the top face).
+// The lower texture hangs from the top edge of the cell, which is POV_H_RUBBLE units high (its first rows are all that shows).
+// A theme without the lump shows them like the wall and the tower, but low.
+#define POVRUB_LUMP_SIZE (8 + 2 * POV_SLOTS * 3 * 8)
+
+static void rubble_variants(void)
+{
+    static const int kinds[2] = { K_RUBBLE, K_TOWER_DOWN };
+    static const int like[2] = { K_WALL, K_TOWER };
+    int lump = W_CheckNumForName("POVRUB");
+    const unsigned char *data, *q;
+    int k, s, e;
+
+    for (k = 0; k < 2; k++)
+    {
+        for (s = 0; s < POV_SLOTS; s++)
+        {
+            s_texnum[kinds[k]][s][0] = s_texnum[like[k]][s][0];
+            s_texnum[kinds[k]][s][1] = s_texnum[like[k]][s][1];
+            for (e = 0; e < 4; e++)
+            {
+                s_flatnum[kinds[k]][s][e] = s_flatnum[like[k]][s][e];
+            }
+        }
+    }
+    if (lump < 0)
+    {
+        return;
+    }
+    if (W_LumpLength(lump) != POVRUB_LUMP_SIZE)
+    {
+        I_Error("pov-control: POVRUB must be %d bytes, it has %d", POVRUB_LUMP_SIZE, W_LumpLength(lump));
+    }
+    data = W_CacheLumpNum(lump, PU_STATIC);
+    if (memcmp(data, "POVU", 4) != 0 || data[4] != 1)
+    {
+        I_Error("pov-control: POVRUB has the wrong magic or version");
+    }
+    q = data + 8;
+    for (k = 0; k < 2; k++)
+    {
+        for (s = 0; s < POV_SLOTS; s++, q += 24)
+        {
+            s_texnum[kinds[k]][s][0] = name_tex(q);
+            s_texnum[kinds[k]][s][1] = name_tex(q + 8);
+            for (e = 0; e < 4; e++)
+            {
+                s_flatnum[kinds[k]][s][e] = name_flat(q + 16);
+            }
+        }
+    }
+}
+
 static void variants_init(void)
 {
     int k, s, e;
@@ -2888,6 +2954,7 @@ static void variants_init(void)
         }
     }
     ring_variants();
+    rubble_variants();
 }
 
 static int is_edge(int p, int q)

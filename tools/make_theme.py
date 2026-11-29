@@ -362,6 +362,13 @@ RING_KINDS = {
     "portal-left": ("G", 1, (0,) * 16),
     "portal-right": ("H", 1, (0,) * 16),
 }
+# the faces of a wall and a tower blown up (templates `assets/surfaces/`, tools/make_surfaces.py), in the order of the lump
+# POVRUB: family letter (textures `<L>X<nn>`, `<L>Y<nn>`, flats `L<L><nn>`), the templates (one variant each), the slots.
+# Rubble has two looks, a and b, in equal parts; the stump has one.
+RUBBLE_KINDS = {
+    "rubble": ("U", ("rubble_a", "rubble_b"), (0, 1) * 8, "wall"),
+    "tower_down": ("D", ("tower_down",), (0,) * 16, "tower"),
+}
 GROUND_DENS = (0, 0, 0, 0, 1, 1, 1, 2)
 GROUND_SLOTS = (0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 0)
 TOP_STYLES = {
@@ -379,6 +386,18 @@ def wall_names(kind: str, v: int) -> tuple[str, str]:
 
 def ring_names(kind: str, v: int) -> tuple[str, str]:
     return "%sX%02d" % (RING_KINDS[kind][0], v), "%sY%02d" % (RING_KINDS[kind][0], v)
+
+
+SURFACES_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "surfaces")
+
+
+def surface_template(name: str) -> str:
+    return os.path.join(SURFACES_DIR, name + ".png")
+
+
+def rubble_names(kind: str, v: int) -> tuple[str, str, str]:
+    letter = RUBBLE_KINDS[kind][0]
+    return "%sX%02d" % (letter, v), "%sY%02d" % (letter, v), "L%s%02d" % (letter, v)
 
 
 def ground_name(v: int, edges: int) -> str:
@@ -427,6 +446,21 @@ def surfaces() -> dict:
                 else:
                     ring_art.gold_face(c, I_BAND[axis])             # a shaft: gold lintel and side walls
                 tex[name] = c.g
+    for kind, (_letter, looks, _slots, role) in RUBBLE_KINDS.items():
+        ids = I_ROLE[role]
+        to_x = {ids["y0"]: ids["x0"], ids["y1"]: ids["x1"]}
+        for base_y, base_x in list(to_x.items()):
+            to_x.update(dict(zip(art.TW[base_y], art.TW[base_x])))
+        for v, look in enumerate(looks):
+            name_x, name_y, name_flat = rubble_names(kind, v)
+            top, _l, _t = figures.read_template(surface_template(look + "-top"))
+            side, _l, _t = figures.read_template(surface_template(look + "-side"))
+            # the lower texture hangs from the top edge of the cell: the template's rows are its first rows, the rest is ground
+            rows_y = [bytearray(r) for r in side] + [bytearray([I_GROUND_SHADE]) * art.N
+                                                      for _ in range(art.N - len(side))]
+            tex[name_y] = rows_y
+            tex[name_x] = [bytearray(to_x.get(v2, v2) for v2 in r) for r in rows_y]
+            flats[name_flat] = b"".join(bytes(r) for r in top)
     flat_ids = {"cell": "cell", "own": "own", "wall": "wall", "tower": "tower"}
     for kind, (letter, styles, _slots) in TOP_STYLES.items():
         ids = I_ROLE[flat_ids[kind]]
@@ -536,6 +570,18 @@ def povring_lump() -> bytes:
     return bytes(out)
 
 
+def povrub_lump() -> bytes:
+    """The faces of a wall and a tower blown up (see pov_control.c rubble_variants): rubble and tower_down, 16 slots each, per slot
+    the texture of the east/west edge, of the north/south edge and the flat."""
+    out = bytearray(b"POVU" + bytes([1, 0, 0, 0]))
+    for kind, (_letter, _looks, slots, _role) in RUBBLE_KINDS.items():
+        for s in range(SLOTS):
+            x, y, flat = rubble_names(kind, slots[s])
+            out += name8(x) + name8(y) + name8(flat)
+    assert len(out) == 776
+    return bytes(out)
+
+
 def split_patches(rows: list[bytearray]) -> list[bytes]:
     """A 256 x 256 grid as two picture lumps of 128 rows (a texture of two patches: a column of 256 rows would
     not fit one post, and the engine keeps column offsets in 16 bits)."""
@@ -556,6 +602,7 @@ def build_theme(name: str, fog: float | None = None, clouds=None) -> list[tuple[
         ("POVTHEME", theme_lump()),
         ("POVX", povx_lump()),
         ("POVRING", povring_lump()),
+        ("POVRUB", povrub_lump()),
         ("POVINK", povink_lump()),
         ("POVSKY", povsky_lump()),
         ("POVWLD", sky_art.world_lump(clouds)),

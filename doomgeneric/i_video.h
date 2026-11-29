@@ -136,7 +136,6 @@ void I_ShutdownGraphics(void);
 // Takes full 8 bit values.
 void I_SetPalette (byte* palette);
 int I_GetPaletteIndex(int r, int g, int b);
-int POV_LightGreyOf (int index);     // cosmergon-pov: a light grey of about the brightness of this colour
 int POV_DarkestIndex (void);        // cosmergon-pov: the darkest colour of the palette
 
 void I_UpdateNoBlit (void);

@@ -6,6 +6,8 @@ world
 kinds
 ring
 shaft
+rubble
+deployable
 hole
 below
 fight

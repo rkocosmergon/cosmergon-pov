@@ -242,6 +242,7 @@ The file `capabilities` next to the program (built by `make -f Makefile.headless
 | `deployable` | the thing kinds `bomb`, `mega_bomb`, `mine` ("Deployables") |
 | `hole` | the cell kind `hole`, the row character `H` ("Holes and the levels below") |
 | `door` | the cell kind `door`, the row character `D` ("Doors") |
+| `gate` | the cell kind `door_open`, the row character `d`: a door whose gate sinks into the floor ("Doors") |
 | `below` | `below <k> row`, `below <k> cell`, `below <k> thing`, `below <k> gone`, `below <k> clear` ("Holes and the levels below") |
 | `fight` | `shot <id> <angle>`, `hit <id>`; the marauder's walking cycle needs no line but belongs to the word ("Walking and fighting") |
 | `fall` | the optional last number of `cam` and `thing`, the height of the feet ("Falling") |
@@ -489,8 +490,14 @@ Capability `door`:
   for the bars and the rails), in the tower's tones. The masked path of the engine draws one texel to the unit upright
   and two along the edge (it knows no tall columns), so it is 64 rows high for a wall of 64 units. Without a theme the
   IWAD's `MIDBARS3`; a set of textures with neither draws no gate.
+- **Kind** `door_open` (row character `d`, capability `gate`, cos20 #969 T5): a door while a body of the field's owner
+  touches it (the bridge knows the owner from the level's zone and each body's player). Its gate **sinks into the floor**
+  in `POV_GATE_MS` (0.5 s): `rowoffset` grows by the units sunk, and the engine draws nothing of a masked texture under
+  the floor of the opening; fully down the middle texture is taken off. Is the cell `door` again, the gate rises the same
+  way. In the snap and with `-pov-rise 0` it is there at once (`gate_aim`, `gate_update`).
 - **Tests** `tests/test_door.py`: door, open ground, wall and rubble give four pictures; a marauder behind the gate is seen;
-  no gate towards walls; the gate goes with the door; the theme's gate has the wall's height.
+  no gate towards walls; the gate goes with the door; the theme's gate has the wall's height. `Gate`: sunk it is the
+  picture of open ground, on its way neither, shut again the whole gate; seen first as open, or without animation, at once.
 
 ## Deployables
 

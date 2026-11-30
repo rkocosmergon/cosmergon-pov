@@ -48,10 +48,10 @@ def tearDownModule():
     WORK.cleanup()
 
 
-def render(lines, theme=THEME, binary=None, size="672x324"):
-    """The last frame of a run (blocking mode) as bytes (the PPM file)."""
+def render(lines, theme=THEME, binary=None, size="672x324", rise=0):
+    """The last frame of a run (blocking mode: a frame is a step) as bytes (the PPM file); `rise` the -pov-rise in ms."""
     cmd = tc.command(MAP) if binary is None else [binary, "-iwad", tc.IWAD, "-file", MAP, "-pov-control"]
-    cmd += ["-warp", "1", "1", "-pov-size", size, "-pov-rise", "0"]
+    cmd += ["-warp", "1", "1", "-pov-size", size, "-pov-rise", str(rise)]
     if theme:
         cmd += ["-pov-theme", theme]
     with tempfile.TemporaryDirectory() as out:

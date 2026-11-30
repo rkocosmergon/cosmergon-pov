@@ -10,6 +10,7 @@ rubble
 deployable
 hole
 door
+gate
 below
 fight
 fall

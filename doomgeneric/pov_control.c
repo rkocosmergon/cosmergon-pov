@@ -79,7 +79,9 @@ extern int numflats;        // r_data.c: the picture number numflats is the hole
 // K_RUBBLE, K_TOWER_DOWN: the floor of a wall and of a tower blown up, low enough to look and walk over ("Rubble").
 // K_HOLE: a floor of no thickness at the height of the empty cell; the levels below show through it ("Holes and the levels below").
 // K_DOOR: the door in the middle of a standing wall: the ground of the field with a gate of bars towards open ground ("Doors").
-enum { K_EMPTY = 0, K_CELL, K_WALL, K_TOWER, K_OWN, K_RING, K_ALCOVE, K_SHAFT_LO, K_SHAFT_HI, K_HOLE, K_RUBBLE, K_TOWER_DOWN, K_DOOR, K_COUNT };
+// K_DOOR_OPEN: such a door while a body of the field's owner touches it: its gate sinks into the floor (cos20 #969 T5).
+enum { K_EMPTY = 0, K_CELL, K_WALL, K_TOWER, K_OWN, K_RING, K_ALCOVE, K_SHAFT_LO, K_SHAFT_HI, K_HOLE, K_RUBBLE, K_TOWER_DOWN, K_DOOR,
+       K_DOOR_OPEN, K_COUNT };
 
 // Look of each kind. `lower` is the lower wall texture seen on the four edges of a cell of this
 // kind, `flat` its floor (top face). All names exist in freedoom1.wad (tests check this).
@@ -114,6 +116,7 @@ static const struct
     { "tower_down", "STONE2",   "FLAT5_4", POV_H_RUBBLE, "PTX", "PTY", POV_CEIL_SKY },
     // the door of a standing wall: the floor of the empty cell; the gate is the masked texture POV_GATE on its edges
     { "door",       "STARTAN3", "FLOOR4_8", POV_H_EMPTY, "PEX", "PEY", POV_CEIL_SKY },
+    { "door_open",  "STARTAN3", "FLOOR4_8", POV_H_EMPTY, "PEX", "PEY", POV_CEIL_SKY },
 };
 
 // Things: the sprite and frame of each kind, and how high its origin floats above the floor of its cell
@@ -608,18 +611,37 @@ static void sector_apply(int cell)
 #define POV_GATE      "POVGATE"   // a theme's gate (tools/make_theme.py gate_patch)
 #define POV_GATE_IWAD "MIDBARS3"  // without a theme: the bars of the IWAD
 static short s_gate_tex = -2;           // texture number of the gate; -2 before the first look, -1 none
+// The gate of a door cell sinks into the floor while the cell is K_DOOR_OPEN and rises while it is K_DOOR, in POV_GATE_MS
+// (as fast as the iso client's cell, which takes POV_RISE_DEFAULT_MS for a step of POV_H_CELL); at once in the snap or
+// without animation (-pov-rise 0). Below the floor the engine draws nothing of it (r_segs.c: the masked column is clipped
+// to the floor of the opening); fully down it is taken off the edge.
+#define POV_GATE_MS 500
+static unsigned char s_gate_down[POVC_CELLS];   // units the gate of the cell is sunk: 0 shut .. POV_H_WALL down
+static unsigned char s_gate_want[POVC_CELLS];
+static short s_gate_moving[POVC_CELLS];         // the door cells whose gate moves
+static unsigned char s_gate_listed[POVC_CELLS];
+static int s_gate_moving_n = 0;
+static unsigned long s_gate_at = 0;             // the clock at the last step of the gates
+
+static int is_door(int k)
+{
+    return k == K_DOOR || k == K_DOOR_OPEN;
+}
 
 static int gated(int a, int b)
 {
     const int open_a = a == K_EMPTY || a == K_HOLE;
     const int open_b = b == K_EMPTY || b == K_HOLE;
-    return (a == K_DOOR && open_b) || (b == K_DOOR && open_a);
+    return (is_door(a) && open_b) || (is_door(b) && open_a);
 }
 
-// Hangs the gate on the edge of the cell towards direction d, or takes it down; an edge without a gate is left as it is.
+// Hangs the gate on the edge of the cell towards direction d, sunk as far as the gate of the door cell of the two is, or
+// takes it down; an edge without a gate is left as it is.
 static void gate_set(int cell, int d, int on)
 {
-    const int pair[2] = { s_facing[cell][d], s_facing[neighbour(cell, d)][opposite(d)] };
+    const int other = neighbour(cell, d);
+    const int pair[2] = { s_facing[cell][d], s_facing[other][opposite(d)] };
+    const int down = s_gate_down[is_door(s_look_of[cell]) ? cell : other];
     int i;
 
     if (s_gate_tex == -2)
@@ -638,11 +660,17 @@ static void gate_set(int cell, int d, int on)
     {
         side_t *side = &sides[pair[i]];
 
-        if (on)
+        if (on && down < POV_H_WALL)
         {
             side->midtexture = s_gate_tex;
-            // the middle texture hangs from the lower ceiling (the sky); moved down so its top row is the top of the wall
-            side->rowoffset = (fixed_t)(POV_H_WALL - POV_CEIL_SKY) * FRACUNIT;
+            // the middle texture hangs from the lower ceiling (the sky); moved down so its top row is the top of the wall,
+            // less what the gate has sunk
+            side->rowoffset = (fixed_t)(POV_H_WALL - down - POV_CEIL_SKY) * FRACUNIT;
+        }
+        else if (on)
+        {
+            side->midtexture = 0;       // all down
+            side->rowoffset = 0;
         }
         else if (side->midtexture == s_gate_tex)
         {
@@ -657,6 +685,67 @@ static void gate_set(int cell, int d, int on)
 // The upper texture of the same sidedef is the wall over the opening of a recess (the lines carry ML_DONTPEGTOP: the
 // top row of the texture lies on the top of the rim). A shaft is framed in gold: its lintel, and the side walls
 // inside it (the rim cells next to it); its back wall is the rim like any other.
+// Where the gate of a cell is to go: down for an open door, up for a shut one, nowhere for any other cell (its next door
+// starts shut). In the snap or without animation it is there at once, else it moves (gate_update).
+static void gate_aim(int cell, int kind)
+{
+    s_gate_want[cell] = (unsigned char)(kind == K_DOOR_OPEN ? POV_H_WALL : 0);
+    if (!is_door(kind) || s_snap || s_rise_steps == 0)
+    {
+        s_gate_down[cell] = s_gate_want[cell];
+        return;
+    }
+    if (s_gate_down[cell] != s_gate_want[cell] && !s_gate_listed[cell])
+    {
+        if (s_gate_moving_n == 0)
+        {
+            s_gate_at = s_step;
+        }
+        s_gate_listed[cell] = 1;
+        s_gate_moving[s_gate_moving_n++] = (short)cell;
+    }
+}
+
+// The gates that move, a step on: each by the units of the steps since the last; their edges get the new height.
+static void gate_update(void)
+{
+    const int per_step = (POV_H_WALL * 1000 + POV_GATE_MS * POV_STEPS_PER_SEC - 1) / (POV_GATE_MS * POV_STEPS_PER_SEC);
+    const unsigned long passed = s_step - s_gate_at;
+    int i = 0;
+
+    if (s_gate_moving_n == 0 || passed == 0)
+    {
+        return;
+    }
+    s_gate_at = s_step;
+    while (i < s_gate_moving_n)
+    {
+        const int cell = s_gate_moving[i];
+        const long way = (long)(passed > POV_H_WALL ? POV_H_WALL : passed) * per_step;
+        const int now = s_gate_down[cell];
+        const int want = s_gate_want[cell];
+        int d;
+
+        s_gate_down[cell] = (unsigned char)(want > now ? (now + way > want ? want : now + way)
+                                                       : (now - way < want ? want : now - way));
+        for (d = 0; d < 4; d++)
+        {
+            if (neighbour(cell, d) >= 0)
+            {
+                gate_set(cell, d, gated(s_look_of[cell], s_kind_of[neighbour(cell, d)]));
+            }
+        }
+        s_dirty = 1;
+        if (s_gate_down[cell] == want)
+        {
+            s_gate_listed[cell] = 0;
+            s_gate_moving[i] = s_gate_moving[--s_gate_moving_n];
+            continue;
+        }
+        i++;
+    }
+}
+
 static void set_look(int cell, int kind)
 {
     int d;
@@ -664,10 +753,11 @@ static void set_look(int cell, int kind)
 
     const int wx = s_origin_x + cell % POVC_GRID;
     const int wy = s_origin_y + cell / POVC_GRID;
-    const int fk = is_recess(kind) || kind == K_DOOR ? K_EMPTY : kind;  // a recess and a door stand on the ground of the field
+    const int fk = is_recess(kind) || is_door(kind) ? K_EMPTY : kind;  // a recess and a door stand on the ground of the field
     int edges = 0;
 
     s_look_of[cell] = (unsigned char)kind;
+    gate_aim(cell, kind);
     if (fk == K_EMPTY)
     {
         edges = ground_edges(wx, wy);
@@ -1735,6 +1825,7 @@ static int kind_from_char(char c)
     case 'r': return K_RUBBLE;
     case 'u': return K_TOWER_DOWN;
     case 'D': return K_DOOR;
+    case 'd': return K_DOOR_OPEN;
     default: return -1;
     }
 }
@@ -2885,11 +2976,11 @@ static void door_variants(void)
 
     for (s = 0; s < POV_SLOTS; s++)
     {
-        s_texnum[K_DOOR][s][0] = s_texnum[K_EMPTY][s][0];
-        s_texnum[K_DOOR][s][1] = s_texnum[K_EMPTY][s][1];
+        s_texnum[K_DOOR][s][0] = s_texnum[K_DOOR_OPEN][s][0] = s_texnum[K_EMPTY][s][0];
+        s_texnum[K_DOOR][s][1] = s_texnum[K_DOOR_OPEN][s][1] = s_texnum[K_EMPTY][s][1];
         for (e = 0; e < 4; e++)
         {
-            s_flatnum[K_DOOR][s][e] = s_flatnum[K_EMPTY][s][e];
+            s_flatnum[K_DOOR][s][e] = s_flatnum[K_DOOR_OPEN][s][e] = s_flatnum[K_EMPTY][s][e];
         }
     }
 }
@@ -3613,6 +3704,7 @@ static void render_frame(void)
     }
     s_drawn_step = s_step;
     rise_update();
+    gate_update();
     if (s_trace)
     {
         int c;

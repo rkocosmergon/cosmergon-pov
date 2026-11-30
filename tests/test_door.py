@@ -77,6 +77,48 @@ class Door(unittest.TestCase):
         self.assertIn(make_theme.GATE.encode().ljust(8, b"\0"), lumps["TEXTURE1"])
 
 
+RISE = 1200        # the default -pov-rise: the gate moves
+GATE_STEPS = 16    # steps the gate takes: POV_H_WALL / ceil(POV_H_WALL * 1000 / (POV_GATE_MS * POV_STEPS_PER_SEC))
+
+
+def frames(script, n):
+    return script + "next\n" * n
+
+
+class Gate(unittest.TestCase):
+    """A door whose gate is down (`door_open`, `d`): a body of the owner touches it (cos20 #969 T5)."""
+
+    def test_a_gate_sinks_until_the_door_is_open_ground(self):
+        sunk = tr.render(door_wall() + "next\n" + frames(door_wall("door_open"), GATE_STEPS + 2), rise=RISE)
+        empty = tr.render(door_wall() + "next\n" + frames(door_wall("empty"), GATE_STEPS + 2), rise=RISE)
+        self.assertEqual(sunk, empty)
+
+    def test_on_its_way_the_gate_is_neither_shut_nor_gone(self):
+        half = tr.render(door_wall() + "next\n" + frames(door_wall("door_open"), GATE_STEPS // 2), rise=RISE)
+        shut = tr.render(door_wall() + "next\n" + frames(door_wall(), GATE_STEPS // 2), rise=RISE)
+        empty = tr.render(door_wall() + "next\n" + frames(door_wall("empty"), GATE_STEPS // 2), rise=RISE)
+        self.assertNotEqual(half, shut)
+        self.assertNotEqual(half, empty)
+
+    def test_shut_again_it_rises_to_the_whole_gate(self):
+        down_up = door_wall() + "next\n" + frames(door_wall("door_open"), GATE_STEPS + 2) + frames(door_wall(), GATE_STEPS + 2)
+        shut = door_wall() + "next\n" + frames(door_wall(), 2 * GATE_STEPS + 4)
+        self.assertEqual(tr.render(down_up, rise=RISE), tr.render(shut, rise=RISE))
+
+    def test_seen_first_as_open_the_gate_is_down_at_once(self):
+        self.assertEqual(tr.render(door_wall("door_open") + "next\n", rise=RISE),
+                         tr.render(door_wall("empty") + "next\n", rise=RISE))
+
+    def test_without_animation_it_is_down_at_once(self):
+        self.assertEqual(tr.render(door_wall() + "next\n" + door_wall("door_open") + "next\n"),
+                         tr.render(door_wall() + "next\n" + door_wall("empty") + "next\n"))
+
+    def test_the_row_character_is_d(self):
+        row = "row 24 " + "." * 26 + "d" + "." * 21 + "\nrow 25 " + "." * 26 + "d" + "." * 21 + "\n"
+        by_rows = tr.render(tr.wall() + "next\n" + row + "next\n")
+        self.assertEqual(by_rows, tr.render(door_wall("door_open") + "next\n"))
+
+
 class Heaps(unittest.TestCase):
     def test_the_measures_match_the_source(self):
         text = tc.read_text(SOURCE)

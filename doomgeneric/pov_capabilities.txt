@@ -9,6 +9,7 @@ shaft
 rubble
 deployable
 hole
+door
 below
 fight
 fall

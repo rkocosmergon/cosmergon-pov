@@ -241,6 +241,7 @@ The file `capabilities` next to the program (built by `make -f Makefile.headless
 | `rubble` | the cell kinds `rubble`, `tower_down`, the row characters `r`, `u` ("Rubble") |
 | `deployable` | the thing kinds `bomb`, `mega_bomb`, `mine` ("Deployables") |
 | `hole` | the cell kind `hole`, the row character `H` ("Holes and the levels below") |
+| `door` | the cell kind `door`, the row character `D` ("Doors") |
 | `below` | `below <k> row`, `below <k> cell`, `below <k> thing`, `below <k> gone`, `below <k> clear` ("Holes and the levels below") |
 | `fight` | `shot <id> <angle>`, `hit <id>`; the marauder's walking cycle needs no line but belongs to the word ("Walking and fighting") |
 | `fall` | the optional last number of `cam` and `thing`, the height of the feet ("Falling") |
@@ -439,8 +440,10 @@ A wall that a bomb has broken and a tower that is out of function are, for the s
 (`feste_objekte.py` counts only edges and towers in function as solid: one source for the bodies and the sight). So the
 program draws them as **low floors**, not as obstacles. Capability `rubble`:
 
-- **Kinds** `rubble` (row character `r`, a wall blown up) and `tower_down` (`u`, the stump of a tower out of function): a cell of
-  the height `POV_H_RUBBLE` = **16 units** (`doomgeneric/pov_control.c`; `H_RUBBLE` in `tools/pov_measures.py`, a test holds both
+- **Kinds** `rubble` (row character `r`, a wall blown up) and `tower_down` (`u`, the stump of a tower out of function): a heap,
+  not a slab (#969): a cell is `POV_H_RUBBLE + POV_RUBBLE_STEP * k` high, k = 0..2 chosen by its world position (`cell_hash`,
+  `kind_height`), so **16, 24 or 32 units** and the edge of a breach is ragged; all under the eye (41). The base height
+  `POV_H_RUBBLE` = **16 units** (`doomgeneric/pov_control.c`; `H_RUBBLE` in `tools/pov_measures.py`, a test holds both
   equal), under the engine's step of 24 (nothing stops a body, and the program never stops one: the server sends it), and far
   under the eye (41). The sight goes over it into the room behind (a thing behind a breach is seen, behind a whole wall it is
   not); the eye stands `POV_H_RUBBLE` higher on it like on any floor. Both kinds have the sky for a ceiling like the wall.
@@ -463,6 +466,31 @@ program draws them as **low floors**, not as obstacles. Capability `rubble`:
 - **Make anew.** `python3 tools/make_surfaces.py <picture-dir>` (folders `schutt_a-top`, `schutt_a-side`, `schutt_b-top`,
   `schutt_b-side`, `turm_stumpf-top`, `turm_stumpf-side`, each with `idle_dir0.png`); standard library only, deterministic
   (`POV_SURFACE_RENDERS=<picture-dir>` lets `tests/test_theme.py` compare). A theme is built from the templates alone.
+
+**The heap's own ground (#969).** The surfaces are mostly bare ground between the broken pieces (the top of `rubble_a` is 91 %
+the ground's index): drawn as they are, a breach vanished from a few cells on, a thin line at the foot of the far wall. The
+theme gives the gaps the heap's own ground: on the top the shade of the ground, on the side the darker face of the role. The
+side texture repeats the template's rows down to the highest heap (`H_RUBBLE_MOST` in `tools/pov_measures.py`), the rest is
+ground. `tests/test_door.py` (`Heaps`) holds the heights against the source and the picture of a breach ten cells away.
+
+## Doors
+
+Every standing wall has a door in its middle that only the bodies of the field's owner pass (cos20 concept §14.11.15 M3).
+Drawn as open ground it looked like a breach: a monster stood in front of it and seemed to wait at an open way (cos20 #969).
+Capability `door`:
+
+- **Kind** `door` (row character `D`): the floor of the empty cell (height 0, the ground's flats), and on each edge towards
+  open ground (an empty cell or a hole) a **gate of bars**: the masked middle texture of both sidedefs of that line, from the
+  floor to the top of the wall (`rowoffset` = `POV_H_WALL - POV_CEIL_SKY`: the middle texture hangs from the lower ceiling,
+  the sky). Edges to a wall, a cell or another door carry none; the gate goes when the door goes (`gate_set`).
+- **It is drawn, it stops nothing.** The sight goes through the bars (a thing behind the gate is seen); a body walks through
+  it as the server sends it (the owner's bodies pass, nothing else comes there).
+- **Texture.** A theme carries `POVGATE` (`tools/make_theme.py` `gate_patch`): 256 x 64 texels with real gaps (posts only
+  for the bars and the rails), in the tower's tones. The masked path of the engine draws one texel to the unit upright
+  and two along the edge (it knows no tall columns), so it is 64 rows high for a wall of 64 units. Without a theme the
+  IWAD's `MIDBARS3`; a set of textures with neither draws no gate.
+- **Tests** `tests/test_door.py`: door, open ground, wall and rubble give four pictures; a marauder behind the gate is seen;
+  no gate towards walls; the gate goes with the door; the theme's gate has the wall's height.
 
 ## Deployables
 

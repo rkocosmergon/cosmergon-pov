@@ -187,7 +187,8 @@ class MeasuresAndAssets(unittest.TestCase):
         text = read_text(os.path.join(ROOT, "doomgeneric", "pov_control.c"))
         table = re.search(r"s_kind\[K_COUNT\] = \{(.*?)\n\};", text, re.S).group(1)
         rows = re.findall(r'\{ "(\w+)",\s+"([^"]+)",\s+"([^"]+)"', table)
-        self.assertEqual([r[0] for r in rows], ["empty", "cell", "wall", "tower", "own", "ring", "alcove", "shaftlo", "shafthi", "hole", "rubble", "tower_down"])
+        self.assertEqual([r[0] for r in rows], ["empty", "cell", "wall", "tower", "own", "ring", "alcove", "shaftlo", "shafthi", "hole", "rubble", "tower_down",
+                                                 "door"])
         with open(IWAD, "rb") as handle:
             data = handle.read()
         count, off = struct.unpack("<ii", data[4:12])

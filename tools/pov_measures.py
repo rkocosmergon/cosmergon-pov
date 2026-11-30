@@ -31,6 +31,9 @@ H_EMPTY = 0
 H_WALL = STOREY // 2  # 64
 H_CELL = STOREY  # 128
 H_RUBBLE = 16  # a wall or a tower blown up (kinds rubble, tower_down): low, under the engine's step of 24 (doomgeneric/pov_control.c POV_H_RUBBLE)
+RUBBLE_STEP = 8  # a heap, not a slab: a cell of rubble is H_RUBBLE + RUBBLE_STEP * k high, k by its world position (POV_RUBBLE_STEP, #969)
+RUBBLE_LEVELS = 3  # k = 0 .. RUBBLE_LEVELS - 1 (POV_RUBBLE_LEVELS); the highest heap stays under the eye (41)
+H_RUBBLE_MOST = H_RUBBLE + RUBBLE_STEP * (RUBBLE_LEVELS - 1)
 H_RING = STOREY  # 128: the field's rim, one storey (konzept-wand-kojen-schacht 2.1: storey = cell height = 4 m)
 TOWER_SHAFT = round(0.95 * STOREY)  # 122
 TOWER_ATTACHMENT = round(0.32 / 1.634 * STOREY)  # 25: deck + battlements (ausbau.js:50,56,66)

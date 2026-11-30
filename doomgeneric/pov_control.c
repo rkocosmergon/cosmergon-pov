@@ -63,6 +63,8 @@ extern int numflats;        // r_data.c: the picture number numflats is the hole
 #define POV_H_RING    128           // the field's rim: one storey (4 m)
 #define POV_H_TOWER   147
 #define POV_H_RUBBLE  16            // a wall or a tower blown up: under the engine's step of 24 and far under the eye (tools/pov_measures.py H_RUBBLE)
+#define POV_RUBBLE_STEP 8           // a heap, not a slab: each cell of rubble is 16, 24 or 32 high by its world position, under the eye (#969)
+#define POV_RUBBLE_LEVELS 3
 #define POV_EYE       41            // eye height above the floor of the cell the camera is in
 #define POV_CELL_SIZE 128           // units
 #define POV_CEIL_SKY    512         // the ceiling of every cell but a recess: the sky
@@ -76,7 +78,8 @@ extern int numflats;        // r_data.c: the picture number numflats is the hole
 // two cells of a shaft portal (the one with the lower world coordinate along the wall, and the other).
 // K_RUBBLE, K_TOWER_DOWN: the floor of a wall and of a tower blown up, low enough to look and walk over ("Rubble").
 // K_HOLE: a floor of no thickness at the height of the empty cell; the levels below show through it ("Holes and the levels below").
-enum { K_EMPTY = 0, K_CELL, K_WALL, K_TOWER, K_OWN, K_RING, K_ALCOVE, K_SHAFT_LO, K_SHAFT_HI, K_HOLE, K_RUBBLE, K_TOWER_DOWN, K_COUNT };
+// K_DOOR: the door in the middle of a standing wall: the ground of the field with a gate of bars towards open ground ("Doors").
+enum { K_EMPTY = 0, K_CELL, K_WALL, K_TOWER, K_OWN, K_RING, K_ALCOVE, K_SHAFT_LO, K_SHAFT_HI, K_HOLE, K_RUBBLE, K_TOWER_DOWN, K_DOOR, K_COUNT };
 
 // Look of each kind. `lower` is the lower wall texture seen on the four edges of a cell of this
 // kind, `flat` its floor (top face). All names exist in freedoom1.wad (tests check this).
@@ -109,6 +112,8 @@ static const struct
     // rubble and the stump of a tower: low floors; without the lump POVRUB they look like the wall and the tower they were
     { "rubble",     "A-BRICK1", "FLAT10",  POV_H_RUBBLE, "PWX", "PWY", POV_CEIL_SKY },
     { "tower_down", "STONE2",   "FLAT5_4", POV_H_RUBBLE, "PTX", "PTY", POV_CEIL_SKY },
+    // the door of a standing wall: the floor of the empty cell; the gate is the masked texture POV_GATE on its edges
+    { "door",       "STARTAN3", "FLOOR4_8", POV_H_EMPTY, "PEX", "PEY", POV_CEIL_SKY },
 };
 
 // Things: the sprite and frame of each kind, and how high its origin floats above the floor of its cell
@@ -560,10 +565,25 @@ static int eff_kind(int cell)
     return k;
 }
 
+// The height of a kind at a world position, in units: rubble and a stump are heaps, one of POV_RUBBLE_LEVELS heights per cell
+// chosen by the world position (a cell keeps its height when the window moves); every other kind has its one height.
+static int kind_height(int kind, int wx, int wy)
+{
+    if (kind == K_RUBBLE || kind == K_TOWER_DOWN)
+    {
+        return POV_H_RUBBLE + POV_RUBBLE_STEP * (int)((cell_hash(wx, wy, 977u) >> 8) % POV_RUBBLE_LEVELS);
+    }
+    return s_kind[kind].height;
+}
+
 // The floor a kind gives a cell: a shaft's is set by `shaft`.
 static fixed_t want_height(int cell, int kind)
 {
-    return is_shaft(kind) ? (fixed_t)s_lift[cell] * FRACUNIT : (fixed_t)s_kind[kind].height * FRACUNIT;
+    if (is_shaft(kind))
+    {
+        return (fixed_t)s_lift[cell] * FRACUNIT;
+    }
+    return (fixed_t)kind_height(kind, s_origin_x + cell % POVC_GRID, s_origin_y + cell / POVC_GRID) * FRACUNIT;
 }
 
 // Floor and ceiling of the cell's sector. A recess has a ceiling of its own (not the sky): the wall above its opening
@@ -582,6 +602,56 @@ static void sector_apply(int cell)
 // each neighbour that faces it. The wall texture of a step is the lower texture of the sidedef
 // on the LOWER side (r_segs.c R_StoreWallRange: the seg's own sidedef, drawn when the back floor
 // is higher). So the texture seen from outside a cell of kind K sits on the neighbour's side.
+// Doors ("Doors"): an edge between a door and open ground (empty or a hole) carries a gate of bars, the masked middle
+// texture POV_GATE on both of its sidedefs, from the floor up to the top of the wall. It is drawn and seen through; it
+// stops nothing (the program never stops a body: the server says where it stands, and the owner's bodies pass).
+#define POV_GATE      "POVGATE"   // a theme's gate (tools/make_theme.py gate_patch)
+#define POV_GATE_IWAD "MIDBARS3"  // without a theme: the bars of the IWAD
+static short s_gate_tex = -2;           // texture number of the gate; -2 before the first look, -1 none
+
+static int gated(int a, int b)
+{
+    const int open_a = a == K_EMPTY || a == K_HOLE;
+    const int open_b = b == K_EMPTY || b == K_HOLE;
+    return (a == K_DOOR && open_b) || (b == K_DOOR && open_a);
+}
+
+// Hangs the gate on the edge of the cell towards direction d, or takes it down; an edge without a gate is left as it is.
+static void gate_set(int cell, int d, int on)
+{
+    const int pair[2] = { s_facing[cell][d], s_facing[neighbour(cell, d)][opposite(d)] };
+    int i;
+
+    if (s_gate_tex == -2)
+    {
+        s_gate_tex = (short)R_CheckTextureNumForName(POV_GATE);
+        if (s_gate_tex < 0)
+        {
+            s_gate_tex = (short)R_CheckTextureNumForName(POV_GATE_IWAD);
+        }
+    }
+    if (s_gate_tex < 0)
+    {
+        return;
+    }
+    for (i = 0; i < 2; i++)
+    {
+        side_t *side = &sides[pair[i]];
+
+        if (on)
+        {
+            side->midtexture = s_gate_tex;
+            // the middle texture hangs from the lower ceiling (the sky); moved down so its top row is the top of the wall
+            side->rowoffset = (fixed_t)(POV_H_WALL - POV_CEIL_SKY) * FRACUNIT;
+        }
+        else if (side->midtexture == s_gate_tex)
+        {
+            side->midtexture = 0;
+            side->rowoffset = 0;
+        }
+    }
+}
+
 // The lower texture is pegged to the higher floor (no ML_DONTPEGBOTTOM on any line): its top row
 // lies on the top edge of the cell, so a travelling cell carries its texture with it.
 // The upper texture of the same sidedef is the wall over the opening of a recess (the lines carry ML_DONTPEGTOP: the
@@ -594,7 +664,7 @@ static void set_look(int cell, int kind)
 
     const int wx = s_origin_x + cell % POVC_GRID;
     const int wy = s_origin_y + cell / POVC_GRID;
-    const int fk = is_recess(kind) ? K_EMPTY : kind;      // the floor of a recess is the ground of the field
+    const int fk = is_recess(kind) || kind == K_DOOR ? K_EMPTY : kind;  // a recess and a door stand on the ground of the field
     int edges = 0;
 
     s_look_of[cell] = (unsigned char)kind;
@@ -628,6 +698,7 @@ static void set_look(int cell, int kind)
             }
             sides[s_facing[other][opposite(d)]].bottomtexture = tex;
             sides[s_facing[other][opposite(d)]].toptexture = top;
+            gate_set(cell, d, gated(kind, ok));
         }
     }
     s_dirty = 1;
@@ -1663,6 +1734,7 @@ static int kind_from_char(char c)
     case 'H': return K_HOLE;
     case 'r': return K_RUBBLE;
     case 'u': return K_TOWER_DOWN;
+    case 'D': return K_DOOR;
     default: return -1;
     }
 }
@@ -2806,6 +2878,22 @@ static void ring_variants(void)
     }
 }
 
+// The door has the wall textures and the flats of the empty cell (its gate is hung by set_look).
+static void door_variants(void)
+{
+    int s, e;
+
+    for (s = 0; s < POV_SLOTS; s++)
+    {
+        s_texnum[K_DOOR][s][0] = s_texnum[K_EMPTY][s][0];
+        s_texnum[K_DOOR][s][1] = s_texnum[K_EMPTY][s][1];
+        for (e = 0; e < 4; e++)
+        {
+            s_flatnum[K_DOOR][s][e] = s_flatnum[K_EMPTY][s][e];
+        }
+    }
+}
+
 // The hole has the wall textures of the empty cell, and no flat: its floor is the picture number numflats, which the renderer
 // fills with a solid colour and marks (r_plane.c R_MapPlane).
 static void hole_variants(void)
@@ -3245,6 +3333,7 @@ static void init_world(void)
     ink_init();
     variants_init();
     hole_variants();
+    door_variants();
     fog_init();
     POV_SkyLoad();
     // Whatever pattern the map was generated with: start with everything empty.
@@ -3400,7 +3489,7 @@ static void below_level_set(int k)
         {
             kind = K_RING;
         }
-        sector->floorheight = (fixed_t)s_kind[kind].height * FRACUNIT - drop;
+        sector->floorheight = (fixed_t)kind_height(kind, wx, wy) * FRACUNIT - drop;
         sector->ceilingheight = POV_CEIL_SKY * FRACUNIT;
         sector->ceilingpic = (short)numflats;
         sector->floorpic = s_flatnum[kind][cell_hash(wx, wy, (unsigned)kind * 8 + 7 + salt) >> 8 & (POV_SLOTS - 1)]

@@ -51,6 +51,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import figures  # noqa: E402
+import pov_measures  # noqa: E402
 import sky_art  # noqa: E402
 import theme_day  # noqa: E402
 import theme_art as art  # noqa: E402
@@ -336,6 +337,34 @@ def column_patch(columns: list[list[int]]) -> bytes:
     return head + struct.pack(f"<{width}i", *offsets) + bytes(body)
 
 
+# The gate of a door (pov_control.c "Doors", #969): a masked texture, drawn by the engine at one texel to the unit
+# upright and two along the edge (the masked path knows no tall columns): 256 x 64 texels over 128 x 64 units, the
+# height of the wall. Bars every 16 units, rails at the top, the middle and the bottom; the rest is open (no post).
+GATE = "POVGATE"
+GATE_W, GATE_H = 256, 64
+GATE_BAR_EVERY, GATE_BAR_W = 32, 6          # texels along the edge
+GATE_RAILS = ((0, 5), (29, 35), (58, 64))   # rows [from, to) of the rails, from the top
+
+
+def gate_patch() -> bytes:
+    """The picture lump of the gate: a bar is a column of one post, between the bars only the rails are posts."""
+    ids = I_ROLE["tower"]
+    bar = [ids["y1"]] * GATE_H
+    offsets, body, seen = [], bytearray(), {}
+    base = 8 + 4 * GATE_W
+    for x in range(GATE_W):
+        if x % GATE_BAR_EVERY < GATE_BAR_W:
+            posts = bytes([0, GATE_H, 0]) + bytes(bar) + bytes([0])
+        else:
+            posts = b"".join(bytes([a, b - a, 0]) + bytes([ids["y0"]] * (b - a)) + bytes([0]) for a, b in GATE_RAILS)
+        col = posts + bytes([0xFF])
+        if col not in seen:
+            seen[col] = base + len(body)
+            body += col
+        offsets.append(seen[col])
+    return struct.pack("<hhhh", GATE_W, GATE_H, 0, 0) + struct.pack(f"<{GATE_W}i", *offsets) + bytes(body)
+
+
 def name8(text: str) -> bytes:
     return text.encode("ascii").ljust(8, b"\0")
 
@@ -455,9 +484,14 @@ def surfaces() -> dict:
             name_x, name_y, name_flat = rubble_names(kind, v)
             top, _l, _t = figures.read_template(surface_template(look + "-top"))
             side, _l, _t = figures.read_template(surface_template(look + "-side"))
-            # the lower texture hangs from the top edge of the cell: the template's rows are its first rows, the rest is ground
-            rows_y = [bytearray(r) for r in side] + [bytearray([I_GROUND_SHADE]) * art.N
-                                                      for _ in range(art.N - len(side))]
+            # the lower texture hangs from the top edge of the cell: the template's rows are its first rows, repeated down
+            # to the highest heap (#969: a cell of rubble is up to H_RUBBLE_MOST high), the rest is ground
+            # #969: the bare ground between the pieces is the heap's own ground, not the field's (a heap of sand-coloured
+            # gaps vanishes from a few cells on): the shade of the ground on top, the darker face of the role on the side
+            side = [[ids["y1"] if v == I_GROUND_SHADE else v for v in r] for r in side]
+            top = [[I_GROUND_SHADE if v == I_GROUND else v for v in r] for r in top]
+            heap = [bytearray(side[i % len(side)]) for i in range(2 * pov_measures.H_RUBBLE_MOST)]
+            rows_y = heap + [bytearray([I_GROUND_SHADE]) * art.N for _ in range(art.N - len(heap))]
             tex[name_y] = rows_y
             tex[name_x] = [bytearray(to_x.get(v2, v2) for v2 in r) for r in rows_y]
             flats[name_flat] = b"".join(bytes(r) for r in top)
@@ -627,6 +661,9 @@ def build_theme(name: str, fog: float | None = None, clouds=None) -> list[tuple[
             pnames.append(patch)
             two.append(len(pnames) - 1)
         defs.append((tex, art.N, art.N, two))
+    lumps.append(("PQGATE", gate_patch()))
+    pnames.append("PQGATE")
+    defs.append((GATE, GATE_W, GATE_H, [len(pnames) - 1]))
     lumps.append(("PNAMES", struct.pack("<i", len(pnames)) + b"".join(name8(p) for p in pnames)))
 
     blob, offsets = bytearray(), []

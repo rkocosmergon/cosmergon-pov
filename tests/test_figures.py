@@ -37,7 +37,8 @@ SCALE = 320 / 384
 ALLOWED = {art.I_OUTLINE} | {art.I_ROLE[r][k] for r in art.ROLES for k in ("t0", "t1", "y0", "y1")}
 EXPECTED_NAMES = sorted(["TROO%s%d" % (letter, n) for letter in "ABCDEFGHIJ" for n in range(1, 9)] + ["BOSSA%d" % n for n in range(1, 9)]
                         + ["HEAD%s%d" % (letter, n) for letter in "ABCDE" for n in range(1, 9)] + ["POL5A0", "BPAKA0"]
-                        + ["PUFFA0", "PUFFB0", "PUFFC0"])
+                        + ["PUFFA0", "PUFFB0", "PUFFC0"]
+                        + ["BAR1A0", "FCANA0", "SMITA0"])      # the deployables: bomb, mega bomb, mine, one look from every side
 
 
 def setUpModule():
@@ -114,7 +115,7 @@ def parse_patch(data):
 class Templates(unittest.TestCase):
     def test_every_figure_has_its_templates_and_they_are_small(self):
         paths = [p for _k, _d, p in templates()]
-        self.assertEqual(len(paths), 26)            # 3 kinds x 8 directions, corpse and loot one look
+        self.assertEqual(len(paths), 29)            # 3 kinds x 8 directions, corpse, loot and the 3 deployables one look
         total = 0
         for path in paths:
             self.assertTrue(os.path.exists(path), path)
@@ -316,10 +317,11 @@ class Making(unittest.TestCase):
     def make(self, out, shift=0):
         with tempfile.TemporaryDirectory() as pictures:
             for kind, (pattern, _table) in make_figures.KINDS.items():
-                os.makedirs(os.path.join(pictures, kind))
+                folder = make_figures.FOLDER.get(kind, kind)       # the deployables' renders lie in hz-<kind>
+                os.makedirs(os.path.join(pictures, folder))
                 for one in pattern if isinstance(pattern, tuple) else (pattern,):
                     for direction in range(8):
-                        synthetic_render(os.path.join(pictures, kind, one % direction if "%d" in one else one), shift)
+                        synthetic_render(os.path.join(pictures, folder, one % direction if "%d" in one else one), shift)
             return make_figures.make_templates(pictures, out)
 
     def test_the_templates_are_made_the_same_every_time_and_follow_the_picture(self):
@@ -327,7 +329,7 @@ class Making(unittest.TestCase):
             written = self.make(a)
             self.make(b)
             self.make(c, shift=20)
-            self.assertEqual(len(written), 26)
+            self.assertEqual(len(written), 29)
             for name in sorted(os.listdir(a)):
                 with open(os.path.join(a, name), "rb") as one, open(os.path.join(b, name), "rb") as two:
                     self.assertEqual(one.read(), two.read(), name)

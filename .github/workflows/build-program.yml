@@ -81,6 +81,10 @@ jobs:
           mkdir -p "dist/${NAME}"
           cp doomgeneric/cosmergon-pov doomgeneric/capabilities assets/cosmergon.wad LICENSE LICENSE-JetBrainsMono.txt "dist/${NAME}/"
           cp "${RUNNER_TEMP}/sdl2/LICENSE-SDL2.txt" "dist/${NAME}/"
+          # themes: own work, built from the standard library only (no Freedoom needed)
+          for THEME in $(python3 tools/make_theme.py --list | awk '{print $1}'); do
+            python3 tools/make_theme.py "${THEME}" -o "dist/${NAME}/theme-${THEME}.wad"
+          done
           printf 'Source: https://github.com/%s at %s\nSDL2 2.32.10 (zlib licence, LICENSE-SDL2.txt) is linked in.\nThe HUD font JetBrains Mono (SIL OFL 1.1, LICENSE-JetBrainsMono.txt) is compiled in as tables (doomgeneric/pov_hud_font.h).\nGame data (Freedoom) is not part of this archive: scripts/download-freedoom.sh.\n' \
             "${GITHUB_REPOSITORY}" "${GITHUB_SHA}" > "dist/${NAME}/SOURCE.txt"
           python3 - "dist/${NAME}" <<'PY'

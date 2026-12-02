@@ -129,6 +129,7 @@ R_RenderMaskedSegRange
 	walllights = scalelight[lightnum];
 
     maskedtexturecol = ds->maskedtexturecol;
+    pov_wall_id = ds->povid;	// cosmergon-pov: the masked texture is part of its own wall plane in the outline pass
 
     rw_scalestep = ds->scalestep;		
     spryscale = ds->scale1 + (x1 - ds->x1)*rw_scalestep;
@@ -436,6 +437,7 @@ R_StoreWallRange
         int coord = ((horizontal ? curline->v1->y : curline->v1->x) >> FRACBITS) + 3072;
 
         pov_wall_id = (unsigned short)(1 + (((coord >> 7) * 2 + horizontal) * 2 + back));
+        ds_p->povid = pov_wall_id;
     }
     rw_stopx = stop+1;
     

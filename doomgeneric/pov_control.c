@@ -568,6 +568,15 @@ static int eff_kind(int cell)
     return k;
 }
 
+// The edge of a hole ("Holes and the levels below"): the floor of a hole lies `s_edge_depth` units under the ground (-pov-hole-edge
+// <depth>, default POV_EDGE_DEFAULT; 0 = off: the hole's floor is the ground's and no edge or rim is made, every picture is the one of
+// the build before). The edge towards open ground (an empty cell, a door) is then a broken face of its own (POVBRKX/POVBRKY of a
+// theme, else the face of the rubble), and on an edge towards an empty cell stands a low broken rim, a masked middle texture like the
+// gate of a door (POVRIMA/B/C of a theme, `rim_set`; a theme without them: no rim). The rim stops no body.
+#define POV_EDGE_DEFAULT 16
+#define POV_EDGE_MAX     96
+static int s_edge_depth = POV_EDGE_DEFAULT;
+
 // The height of a kind at a world position, in units: rubble and a stump are heaps, one of POV_RUBBLE_LEVELS heights per cell
 // chosen by the world position (a cell keeps its height when the window moves); every other kind has its one height.
 static int kind_height(int kind, int wx, int wy)
@@ -575,6 +584,10 @@ static int kind_height(int kind, int wx, int wy)
     if (kind == K_RUBBLE || kind == K_TOWER_DOWN)
     {
         return POV_H_RUBBLE + POV_RUBBLE_STEP * (int)((cell_hash(wx, wy, 977u) >> 8) % POV_RUBBLE_LEVELS);
+    }
+    if (kind == K_HOLE)
+    {
+        return -s_edge_depth;       // probe -pov-hole-edge: the floor of a hole lies this far under the ground (0 without the switch)
     }
     return s_kind[kind].height;
 }
@@ -587,6 +600,18 @@ static fixed_t want_height(int cell, int kind)
         return (fixed_t)s_lift[cell] * FRACUNIT;
     }
     return (fixed_t)kind_height(kind, s_origin_x + cell % POVC_GRID, s_origin_y + cell / POVC_GRID) * FRACUNIT;
+}
+
+// The floor a body stands on over a cell: its sector's. Over a hole with a break edge (-pov-hole-edge) it is the ground of the
+// level, not the pit's floor: the bridge's z is counted from the floor of the shown level, and a body over a hole is in the air
+// over it, not sunk by the depth of the pit (the pit's floor stays the line under which a sunk body is cut, `povfloor`).
+static fixed_t body_floor(const sector_t *sector)
+{
+    if (s_edge_depth > 0 && s_kind_of[sector - sectors] == K_HOLE)
+    {
+        return 0;
+    }
+    return sector->floorheight;
 }
 
 // Floor and ceiling of the cell's sector. A recess has a ceiling of its own (not the sky): the wall above its opening
@@ -746,6 +771,116 @@ static void gate_update(void)
     }
 }
 
+// ---- the hole's edge (see s_edge_depth) ----
+#define POV_RIM_LOOKS 3
+static short s_rim_tex[POV_RIM_LOOKS] = { -2, -2, -2 };     // textures of the rim; -2 before the first look, -1 none
+static short s_break_tex[2] = { -2, -2 };                   // the break's faces (east/west edge, north/south edge)
+static unsigned char s_was_hole[POVC_CELLS];                // the cell was last looked at as a hole
+
+// Does a cell of this kind stand on the ground (height 0), so that an edge of a hole towards it is a drop of s_edge_depth?
+static int is_ground_kind(int kind)
+{
+    return kind == K_EMPTY || kind == K_DOOR || kind == K_DOOR_OPEN;
+}
+
+// The face of the broken floor: the theme's (POVBRKX/Y), else the face of the rubble (the look chosen by the world position of the
+// hole cell whose edge it is). The lower texture hangs from the top edge, as the faces of a heap do.
+static short edge_break_tex(int wx, int wy, int d)
+{
+    if (s_break_tex[0] == -2)
+    {
+        s_break_tex[0] = (short)R_CheckTextureNumForName("POVBRKX");
+        s_break_tex[1] = (short)R_CheckTextureNumForName("POVBRKY");
+    }
+    if (s_break_tex[d >> 1] > 0)
+    {
+        return s_break_tex[d >> 1];
+    }
+    return s_texnum[K_RUBBLE][cell_hash(wx, wy, (unsigned)K_HOLE * 8 + (unsigned)d + 311u) >> 8 & (POV_SLOTS - 1)][d >> 1];
+}
+
+// The hash of an edge of a hole: by the world position of the HOLE cell and the side of it, so both cells of the edge agree.
+static unsigned edge_pick(int hole_cell, int hole_dir)
+{
+    return cell_hash(s_origin_x + hole_cell % POVC_GRID, s_origin_y + hole_cell / POVC_GRID, 1500u + (unsigned)hole_dir) >> 8;
+}
+
+// The look of the rim of an edge: one of POV_RIM_LOOKS (a, b, c) or -1, none (one edge in three: a closed row of pieces round a
+// hole looks like a fence, and a single hole would be hidden by it). Chosen by `edge_pick`, so a cell keeps its look when the window
+// moves.
+static int rim_look(unsigned pick)
+{
+    const int v = (int)(pick % 9);
+
+    return v < 3 ? -1 : (v - 3) / 2;
+}
+
+// Where along the edge the texture starts: one of eight places, so that neighbouring edges of one look are not the same piece.
+static fixed_t edge_offset(unsigned pick)
+{
+    return (fixed_t)((pick >> 4) % 8) * 16 * FRACUNIT;
+}
+
+// The rim of the edge between a hole and an empty cell: the middle texture of both sidedefs of the line. It hangs from the ceiling;
+// moved down so that its lowest row is the ground (the texture is as high as the lumps reach).
+static void rim_set(int cell, int d, int on, int cell_is_hole)
+{
+    const int other = neighbour(cell, d);
+    const int pair[2] = { s_facing[cell][d], s_facing[other][opposite(d)] };
+    const unsigned pick = edge_pick(cell_is_hole ? cell : other, cell_is_hole ? d : opposite(d));
+    const int look = on ? rim_look(pick) : -1;
+    short tex = -1;
+    int i;
+
+    if (s_rim_tex[0] == -2)
+    {
+        static const char *const names[POV_RIM_LOOKS] = { "POVRIMA", "POVRIMB", "POVRIMC" };
+
+        for (i = 0; i < POV_RIM_LOOKS; i++)
+        {
+            s_rim_tex[i] = (short)R_CheckTextureNumForName((char *)names[i]);
+        }
+    }
+    if (look >= 0)
+    {
+        tex = s_rim_tex[look];
+    }
+    for (i = 0; i < 2; i++)
+    {
+        side_t *side = &sides[pair[i]];
+        int j, is_rim = 0;
+
+        for (j = 0; j < POV_RIM_LOOKS; j++)
+        {
+            is_rim |= side->midtexture == s_rim_tex[j] && s_rim_tex[j] > 0;
+        }
+        if (tex > 0)
+        {
+            side->midtexture = tex;
+            side->rowoffset = (fixed_t)((int)(textureheight[tex] >> FRACBITS) - POV_CEIL_SKY) * FRACUNIT;
+        }
+        else if (is_rim)
+        {
+            side->midtexture = 0;
+            side->rowoffset = 0;
+        }
+    }
+}
+
+// The line between the cell and its neighbour in direction d: the texture's start along the edge, for an edge of a hole towards
+// open ground (both sidedefs), else none (the start the map gave: 0).
+static void edge_offset_set(int cell, int d, int kind, int ok)
+{
+    const int other = neighbour(cell, d);
+    const int edge = (is_ground_kind(kind) && ok == K_HOLE) || (kind == K_HOLE && is_ground_kind(ok));
+    const fixed_t at = edge ? edge_offset(edge_pick(kind == K_HOLE ? cell : other, kind == K_HOLE ? d : opposite(d))) : 0;
+
+    sides[s_facing[cell][d]].textureoffset = at;
+    sides[s_facing[other][opposite(d)]].textureoffset = at;
+}
+
+static void relook_neighbours(int cell);
+
 static void set_look(int cell, int kind)
 {
     int d;
@@ -786,10 +921,25 @@ static void set_look(int cell, int kind)
             {
                 tex = s_texnum[K_SHAFT_LO][slot][d >> 1];       // the sill: the wall under the opening is the shaft's
             }
+            if (s_edge_depth > 0 && ok == K_HOLE && is_ground_kind(kind))
+            {
+                tex = top = edge_break_tex(s_origin_x + other % POVC_GRID, s_origin_y + other / POVC_GRID, opposite(d));
+            }
             sides[s_facing[other][opposite(d)]].bottomtexture = tex;
             sides[s_facing[other][opposite(d)]].toptexture = top;
             gate_set(cell, d, gated(kind, ok));
+            if (s_edge_depth > 0)
+            {
+                rim_set(cell, d, (kind == K_EMPTY && ok == K_HOLE) || (kind == K_HOLE && ok == K_EMPTY), kind == K_HOLE);
+                edge_offset_set(cell, d, kind, ok);
+            }
         }
+    }
+    if (s_edge_depth > 0 && (kind == K_HOLE) != (s_was_hole[cell] != 0))
+    {
+        // the cell became a hole or stopped being one: its neighbours write the faces of its sidedefs anew
+        s_was_hole[cell] = (unsigned char)(kind == K_HOLE);
+        relook_neighbours(cell);
     }
     s_dirty = 1;
 }
@@ -870,7 +1020,7 @@ static void settle(int cell, int immediate)
     const fixed_t target = want_height(cell, kind);
     const fixed_t now = s_floor[cell];
     long long dist;
-    int steps;
+    int steps, was_hole;
 
     if (immediate || s_rise_steps == 0)
     {
@@ -885,6 +1035,7 @@ static void settle(int cell, int immediate)
     {
         return;
     }
+    was_hole = s_kind_of[cell] == K_HOLE;
     s_kind_of[cell] = (unsigned char)kind;
     s_tgt[cell] = target;
     sector_apply(cell);
@@ -911,8 +1062,10 @@ static void settle(int cell, int immediate)
         s_moving_at[cell] = (short)s_moving_n;
         s_moving[s_moving_n++] = (short)cell;
     }
-    if (kind != K_EMPTY && kind != K_HOLE)
+    if ((kind != K_EMPTY && kind != K_HOLE) || (s_edge_depth > 0 && (kind == K_HOLE || was_hole)))
     {
+        // a hole that comes or goes has the look of its new kind (and its break and rim) from the first step, the floor travels
+        // the depth of the pit meanwhile; a cell that sinks to nothing keeps its look until it is down
         set_look(cell, kind);
     }
     s_dirty = 1;
@@ -1099,6 +1252,28 @@ static void rise_from_command_line(void)
     }
 }
 
+// -pov-hole-edge <depth>: a whole number of units, 0..POV_EDGE_MAX, else the program stops. 0 is off.
+static void hole_edge_from_command_line(void)
+{
+    int i = M_CheckParmWithArgs("-pov-hole-edge", 1);
+    long depth;
+    char *end = NULL;
+    const char *text;
+
+    if (i <= 0)
+    {
+        return;
+    }
+    text = myargv[i + 1];
+    errno = 0;
+    depth = strtol(text, &end, 10);
+    if (errno != 0 || end == text || *end != '\0' || !isdigit((unsigned char)text[0]) || depth > POV_EDGE_MAX)
+    {
+        I_Error("pov-control: -pov-hole-edge needs a whole number of units 0..%d, got '%s'", POV_EDGE_MAX, text);
+    }
+    s_edge_depth = (int)depth;
+}
+
 static fixed_t to_fixed_world(double cells)
 {
     return (fixed_t)floor((POV_ORIGIN + cells * POV_CELL_SIZE) * 65536.0 + 0.5);
@@ -1235,7 +1410,7 @@ static void shot_make(const pov_thing_t *t, double degrees, int flash, int fwd, 
 
     s_shot_next = (s_shot_next + 1) % POV_MAX_SHOTS;
     memset(sh, 0, sizeof(*sh));
-    z = R_PointInSubsector(t->mo.x, t->mo.y)->sector->floorheight + height * FRACUNIT;
+    z = body_floor(R_PointInSubsector(t->mo.x, t->mo.y)->sector) + height * FRACUNIT;
     sh->used = 1;
     sh->flash = flash;
     sh->start = fight_now();
@@ -1657,7 +1832,7 @@ static void commit(void)
             t->shown_look = look;
             t->shown_lift = lift;
             t->mo.frame = s_thing_kind[t->kind].frame + look;
-            t->mo.z = t->mo.subsector->sector->floorheight + lift * FRACUNIT;
+            t->mo.z = body_floor(t->mo.subsector->sector) + lift * FRACUNIT;
             if (POV_FALL_ON)
             {
                 const fixed_t above = lift * FRACUNIT + z_glide(t->z_from, t->z_to, t->z_t0, s_step);
@@ -1669,7 +1844,7 @@ static void commit(void)
             }
         }
     }
-    p->mo->z = p->mo->subsector->sector->floorheight;
+    p->mo->z = body_floor(p->mo->subsector->sector);
     p->viewz = p->mo->z + POV_EYE * FRACUNIT;
     if (POV_FALL_ON)
     {
@@ -3420,6 +3595,7 @@ static void init_world(void)
             I_Error("pov-control: cell %d is not sector/subsector %d", i, i);
         }
     }
+    hole_edge_from_command_line();
     theme_init();
     ink_init();
     variants_init();
@@ -3592,8 +3768,12 @@ static void below_level_set(int k)
             if (other >= 0)
             {
                 const unsigned slot = cell_hash(wx, wy, (unsigned)kind * 8 + (unsigned)d + salt) >> 8 & (POV_SLOTS - 1);
-                const short tex = s_texnum[kind][slot][d >> 1];
+                short tex = s_texnum[kind][slot][d >> 1];
 
+                if (s_edge_depth > 0 && s_below_kind[k][other] == K_HOLE && is_ground_kind(kind))
+                {
+                    tex = edge_break_tex(s_origin_x + other % POVC_GRID, s_origin_y + other / POVC_GRID, opposite(d));
+                }
                 sides[s_facing[other][opposite(d)]].bottomtexture = tex;
                 sides[s_facing[other][opposite(d)]].toptexture = tex;
             }

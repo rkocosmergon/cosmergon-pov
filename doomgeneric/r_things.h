@@ -30,6 +30,7 @@
 // POV_TRACE_SEGMENTS pieces of a trace.
 #define POV_MAX_SHOTS		8
 #define POV_TRACE_SEGMENTS	12
+#define POV_TRACE_WIDTH		5	// points across a trace (odd: the line and two on each side)
 #ifdef POV_UPSTREAM_LIMITS
 #define MAXVISSPRITES  	128
 #else

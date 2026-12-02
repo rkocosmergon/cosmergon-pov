@@ -51,9 +51,9 @@ def tearDownModule():
     WORK.cleanup()
 
 
-def frames(lines, binary=None, theme=None, rejected=0):
-    """The pictures of a run on the flat map, without a theme unless one is named."""
-    args = ["-warp", "1", "1"] + (["-pov-theme", theme] if theme else [])
+def frames(lines, binary=None, theme=None, rejected=0, extra=()):
+    """The pictures of a run on the flat map, without a theme unless one is named; `extra`: more words of the command line."""
+    args = ["-warp", "1", "1"] + (["-pov-theme", theme] if theme else []) + list(extra)
     with tempfile.TemporaryDirectory() as out:
         proc = subprocess.run([binary or tc.BIN, "-iwad", tc.IWAD, "-file", MAP, "-pov-control"] + args, input=lines.encode("ascii"),
                               env=tc.engine_env(out), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=120)
@@ -207,7 +207,9 @@ class Without(unittest.TestCase):
 
     @unittest.skipUnless(os.path.exists(OLD_BIN), "no build of the state before (out/old/pov-before-fall)")
     def test_without_a_line_with_z_the_pictures_are_those_of_the_state_before(self):
-        self.assertEqual(frames(self.SCENE, theme=tf.THEME), frames(self.SCENE, binary=OLD_BIN, theme=tf.THEME))
+        # the holes of the scene have no depth in the build before: `-pov-hole-edge 0` (an old build does not know the word)
+        no_pit = ("-pov-hole-edge", "0")
+        self.assertEqual(frames(self.SCENE, theme=tf.THEME, extra=no_pit), frames(self.SCENE, binary=OLD_BIN, theme=tf.THEME, extra=no_pit))
 
 
 if __name__ == "__main__":

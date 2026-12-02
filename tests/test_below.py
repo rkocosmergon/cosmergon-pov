@@ -84,13 +84,15 @@ class Scene(unittest.TestCase):
     """The plain picture and the area of the hole are shared by the tests below.
 
     The area is where the hole's screen points are: the points drawn in the fill colour, and those that change when a level
-    below is drawn into them. Outside it the picture is that of the scene without the hole, except for a few floor points:
+    below is drawn into them. Outside it (and outside the pit's break face, the footprint of the hole) the picture is that of
+    the scene without the hole, except for a few floor points:
     where a hole splits a stretch of floor, the stretches start at other columns and the renderer's fixed point texture steps
     round differently there (upstream; a share of the points far away, where the floor is nearly one colour anyway).
     """
 
     PLAIN = None
     AREA = None
+    FOOTPRINT = None
     FILL = None
     JITTER = 0.03          # the share of the picture that may differ outside the area for that reason
 
@@ -107,9 +109,12 @@ class Scene(unittest.TestCase):
         fill_points = {i for i in differing(cls.PLAIN, a) if pa[i] == cls.FILL}
         cls.AREA = fill_points | differing(a, b)
         assert len(cls.AREA) > 3000, len(cls.AREA)
+        # the hole's pit (the default depth, "Holes and the levels below": the break face on its edges) is picture of the hole too,
+        # but no point of the see-through area: what lies under the hole shows only in AREA
+        cls.FOOTPRINT = cls.AREA | differing(cls.PLAIN, a)
 
     def outside_equals_plain(self, fr, what=""):
-        extra = differing(self.PLAIN, fr) - self.AREA
+        extra = differing(self.PLAIN, fr) - self.FOOTPRINT
         self.assertLess(len(extra), self.JITTER * W * H, "%s: %d points differ outside the hole's area" % (what, len(extra)))
 
 
@@ -298,8 +303,9 @@ class Restored(Scene):
         undo = holes(kind="empty")
         # the cells that rise and the flier are in motion while the passes run: they must not be advanced or reset by them
         later = "cell 31 20 tower\ncell 26 30 wall\n"
-        with_holes = frame(self.SETUP + "next\n" + later + scene + "next 2\n" + undo + clean + "next\n")
-        never = frame(self.SETUP + "next\n" + later + "next 2\nnext\n")
+        # (the pits of the holes rise back to the ground in a few steps, so the last picture is some steps on)
+        with_holes = frame(self.SETUP + "next\n" + later + scene + "next 2\n" + undo + clean + "next 8\n")
+        never = frame(self.SETUP + "next\n" + later + "next 2\nnext 8\n")
         self.assertEqual(with_holes, never)
 
     def test_the_frames_before_the_holes_are_not_touched(self):
@@ -320,12 +326,19 @@ class Restored(Scene):
 
 class Outline(unittest.TestCase):
     def test_the_rim_has_a_line_and_the_inside_none(self):
+        # with `-pov-hole-edge 0` (the hole's floor is the ground's) nothing outside the area changes; with the default pit and its
+        # rim of masked pieces the outline pass may put points of a line on the outer side of the edge (it keeps the line on the
+        # side of lower rank, which depends on what is seen inside): they all touch the area
+        self.rim_has_a_line_and_the_inside_none(("-pov-hole-edge", "0"), 0)
+        self.rim_has_a_line_and_the_inside_none((), 1)
+
+    def rim_has_a_line_and_the_inside_none(self, edge_args, reach):
         import make_theme
         theme = os.path.join(WORK.name, "wueste.wad")
         if not os.path.exists(theme):
             with open(theme, "wb") as handle:
                 handle.write(make_theme.wad_bytes(make_theme.build_theme("wueste")))
-        args = ("-warp", "1", "1", "-pov-size", "672x324", "-pov-rise", "0", "-pov-theme", theme)
+        args = ("-warp", "1", "1", "-pov-size", "672x324", "-pov-rise", "0", "-pov-theme", theme) + edge_args
         w = 672
         box = (27, 32, 22, 27)
         plain = points(frame("next\n", args=args)) if False else None
@@ -346,7 +359,8 @@ class Outline(unittest.TestCase):
         inner = [i for i in area if all(0 <= i + d < n and (i + d) in area for d in (-4, 4, -4 * w, 4 * w))]
         self.assertGreater(len(inner), 1000)
         # the inside of the fill is one flat colour, without any line or speck
-        self.assertEqual({pf[i] for i in inner}, {fill})
+        if reach == 0:      # (with the pit, the far wall's break face can stand inside the area)
+            self.assertEqual({pf[i] for i in inner}, {fill})
         # the outline pass runs once on the combined picture: a wall and a tower on the level below get their lines inside the
         # hole (a theme's darkest colour is its line colour, so a line shows as the fill colour among the colours of the floor)
         blocks = pts(raw(holes(box=box) + "below 1 cell 29 24 wall\nbelow 1 cell 30 25 tower\nnext\n"))
@@ -354,7 +368,9 @@ class Outline(unittest.TestCase):
         self.assertGreater(lines_in(blocks), lines_in(pl) + 30, "%d against %d" % (lines_in(blocks), lines_in(pl)))
         # a level seen through the hole: its floor is drawn (different from the fill), and nothing outside the area changes
         self.assertGreater(len({pl[i] for i in inner}), 1)
-        self.assertEqual({i for i in range(n) if blocks[i] != pl[i]} - area, set())
+        outside = {i for i in range(n) if blocks[i] != pl[i]} - area
+        self.assertEqual({i for i in outside if not any(0 <= i + dy * w + dx < n and (i + dy * w + dx) in area
+                                                        for dx in range(-reach, reach + 1) for dy in range(-reach, reach + 1))}, set())
         # the rim itself: the hole meets the floor in a clean edge, a flat dark on one side and the floor on the other
         rim = [i for i in area if any(0 <= i + d < n and (i + d) not in area for d in (-1, 1, -w, w))]
         self.assertGreater(len(rim), 100)

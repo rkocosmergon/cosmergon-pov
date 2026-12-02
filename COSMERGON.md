@@ -30,6 +30,7 @@ License: GPL-2.0 (see `LICENSE`, unchanged).
 - `assets/figures/`, `tools/figures.py`, `tools/make_figures.py`, `tests/test_figures.py`: the game's own figures as sprites of the themes ("Own figures").
 - `tests/test_flight.py`, `tools/bird_samples.py`, `tools/measure_flight.py`: the bird beats its wings and swings while it moves and perches when it stands ("Flying and perching").
 - `tests/test_below.py`, `tools/measure_below.py`: holes in the floor and the levels below them, seen through the holes ("Holes and the levels below").
+- `tests/test_hole_edge.py`, `tools/hole_edge_samples.py`, `assets/surfaces/hole_*`: the pit of a hole, its broken face and the rim of lumps on it ("Holes and the levels below", "The pit, the break and the rim").
 - One upstream change: `doomgeneric/i_system.c` skips the zenity error dialog when
   `POV_NO_ERROR_DIALOG` is defined (set in `Makefile.headless`). The message still goes to stderr.
 
@@ -455,18 +456,26 @@ program draws them as **low floors**, not as obstacles. Capability `rubble`:
   a and b (a slot per look, the cell's world position `cell_hash` chooses, so a cell keeps its look when the window moves) and a
   stump of the tower. A theme without the lump shows them like wall and tower. Without the characters `r`, `u` and the kinds a
   picture is byte for byte that of the build before (`tests/test_rubble.py`, `Unchanged`, reference build in `POV_OLD_BIN`).
-- **Surface templates** `assets/surfaces/{rubble_a,rubble_b,tower_down}-{top,side}.png`: own work of the project, made in the
+- **Surface templates** `assets/surfaces/{rubble_a,rubble_b,tower_down}-{top,side}.png` and the four of the hole's edge
+  `assets/surfaces/{hole_rim_a,hole_rim_b,hole_rim_c,hole_break}-side.png` ("The pit, the break and the rim"): own work of the project, made in the
   graphics workshop as 3D models (like the figures, "Own figures"): the heaps from the workshop's `schutt_a`/`schutt_b`, the stump
   from a new `turm_stumpf`, rendered from above over one cell (256 x 256 points, 2 to the unit) and from the front (2 to the
   unit, ground at the bottom). 8 bit paletted PNG of palette INDICES of the theme layout like the figures' (value v + 1 is the
-  index v; no transparency: where nothing is rendered the ground shows). A top is 256 x 256, a side holds the lowest
-  `2 * H_RUBBLE` rows only (a wall of 16 units shows nothing above; its first row is the top edge, as the lower texture hangs
-  from the higher floor). The faces `x` of a side are made from its faces `y` (the x tones of the role). The heap takes the
-  role `wall`, the stump the role `tower`; the navy line of the render becomes the line index of the surface it lies on. The
-  intact wall's render (`mauer-*`) is not used: the intact wall has its drawn faces ("Surfaces with life").
+  index v). In the heap's and the stump's templates there is no transparency: where nothing is rendered the ground shows. A top is
+  256 x 256, a side holds the lowest `2 * H_RUBBLE` rows only (a wall of 16 units shows nothing above; its first row is the top edge,
+  as the lower texture hangs from the higher floor). The faces `x` of a side are made from its faces `y` (the x tones of the role). The
+  heap takes the role `wall`, the stump the role `tower`; the navy line of the render becomes the line index of the surface it lies on.
+  The intact wall's render (`mauer-*`) is not used: the intact wall has its drawn faces ("Surfaces with life"). The hole's templates
+  differ: the three **rim** templates (`lochrand_a/b/c-side`, 256 x 32 points, the lowest rows of the render) are masked pictures, so
+  a point with nothing rendered is TRANSPARENT in the template (value 0 of the PNG, no palette entry, as in a figure's template), not
+  ground; the **break** template (`bruchkante-side`, 256 x 64 points = 32 units from the top of the render's outline) has the thin
+  crust on top in the shaded ground and the stone in the faces `y` of the role `wall`, and a block that was broken out of the stone
+  (nothing rendered) is the darkest tone `y1` of the face, a shadow in the stone, not ground.
 - **Make anew.** `python3 tools/make_surfaces.py <picture-dir>` (folders `schutt_a-top`, `schutt_a-side`, `schutt_b-top`,
-  `schutt_b-side`, `turm_stumpf-top`, `turm_stumpf-side`, each with `idle_dir0.png`); standard library only, deterministic
-  (`POV_SURFACE_RENDERS=<picture-dir>` lets `tests/test_theme.py` compare). A theme is built from the templates alone.
+  `schutt_b-side`, `turm_stumpf-top`, `turm_stumpf-side` and for the hole's edge `lochrand_a-side`, `lochrand_b-side`,
+  `lochrand_c-side`, `bruchkante-side`, each with `idle_dir0.png`; a template whose folder is missing stays as it is); standard
+  library only, deterministic (`POV_SURFACE_RENDERS=<picture-dir>` lets `tests/test_theme.py` compare). A theme is built from the
+  templates alone.
 
 **The heap's own ground (#969).** The surfaces are mostly bare ground between the broken pieces (the top of `rubble_a` is 91 %
 the ground's index): drawn as they are, a breach vanished from a few cells on, a thin line at the foot of the far wall. The
@@ -653,8 +662,8 @@ word in capitals is rejected as a whole, counted, and changes nothing (as every 
 - **Muzzle flash.** A marauder's shot only: two pictures of 2 x 2 units (6 cm), the bright and the dim tone of the role `own` (the
   theme's palette: bright in every theme), each 2 steps (4 steps, 114 ms), at the muzzle: 20 units in front of the marauder's origin along the
   angle, 40 units over its floor (the eye is 41). A sprite of the theme (`PUFFA0`, `PUFFB0`).
-- **Trace.** Of every shot of a marauder and a monster (muzzle for the monster: 30 units ahead, 60 over the floor): a line one point wide of
-  the picture, the tone of `PUFFC0` (`own`, bright), seen for `POV_TRACE_STEPS` = 4 steps (120 ms rounded down: 114 ms). It runs along the
+- **Trace.** Of every shot of a marauder and a monster (muzzle for the monster: 30 units ahead, 60 over the floor): a line five points wide of
+  the picture (`POV_TRACE_WIDTH`), the tone of `PUFFC0` (`own`, bright), seen for `POV_TRACE_STEPS` = 4 steps (120 ms rounded down: 114 ms). It runs along the
   angle at the height of the muzzle up to `POV_TRACE_RANGE` = 384 units (12 m) or up to the last point, tested every 2 units, whose floor is not higher than
   the muzzle: a wall (64 units), a cell (128) and a tower (147) stop it, the empty ground and a hole do not. The muzzle and the end are taken when
   the line comes; a marauder that moves afterwards does not move them.
@@ -662,16 +671,19 @@ word in capitals is rejected as a whole, counted, and changes nothing (as every 
   front of it. The trace is cut into pieces of at most 32 units (`POV_TRACE_PIECE`, 12 pieces make the range) and each piece is a vissprite like a
   thing (`R_ProjectTrace`): sorted by its depth with the other sprites, clipped by `R_DrawSprite` against the walls and by the sprites in front
   of it. It is not drawn as a sprite but as the straight line between its two projected ends (a straight line of the world is a straight line on the
-  picture), one point in every column, or the run of points in a column where the line is steeper than 45 degrees, so it is one point wide at
-  every distance. Small point sprites in a row would be as thick as the point is near and dotted where it is far. The line is the engine's
-  point, not the file's: at the default size (320 x 200 shown twice, 640 x 400) it is two pixels wide in the file, with `size` it is one.
+  picture), one point in every column, or the run of points in a column where the line is steeper than 45 degrees, widened across its
+  direction (two points on each side of the one in a column: above and below for a flat line, left and right in the run of a steep one), so it is five
+  points wide at every distance. Every point of the widening is set with the clipping of the point it comes from, so a wall or sprite in front hides it
+  and the edge of the picture cuts it (the columns of the piece are widened by two for the clipping). Small point sprites in a row would be as
+  thick as the point is near and dotted where it is far. The line is the engine's point, not the file's: at the default size (320 x 200 shown
+  twice, 640 x 400) it is ten pixels wide in the file, with `size` five.
 - **No outline round them.** The outline pass puts a line on the point of lower rank where two classes meet, so a bright point in a dark
   surround would get a dark rim as thick as itself. The flash and the trace are therefore an *overlay*: drawn into a buffer (`pov_over`,
   `r_draw.c`) with the same clipping, covered by every sprite that is drawn after them, and put on the picture after the outline pass
   (`overlay_apply`). The overlay belongs to the viewer's own level, not to the levels seen through a hole.
 - **Limits.** At most `POV_MAX_SHOTS` = 8 shots are seen at a time; a ninth takes the place of the oldest (they last 114 ms: a writer
   would have to send more than 70 shots a second). `MAXVISSPRITES` is 256 + 8 x 13 (`r_things.h`; "Renderer limits"). The overlay has room for
-  `POV_OVER_MAX` = 16384 points (the trace is at most the width of the picture, 1280 at the most: 8 shots 10,240); beyond that a point is not set.
+  `POV_OVER_MAX` = 65536 points (the trace is at most the width of the picture, 1280 at the most, five points wide: 8 shots 51,200); beyond that a point is not set.
 - **Live mode.** A shot makes a picture due when it starts and each time its flash picture, its trace or a pose changes or ends (a
   signature of the shots is compared with that of the last picture, as for the bird's looks); a marauder that stands and does not shoot
   costs no picture.
@@ -691,7 +703,7 @@ word in capitals is rejected as a whole, counted, and changes nothing (as every 
 - **Tests.** `python3 -m unittest tests.test_fight`: without the word the old pictures (the build without it against the old build; a
   theme without the strips; no theme), the walking cycle (the six looks in order, 5 steps each, 30 for the cycle, 14 steps to stand,
   one phase a marauder, no walking for the others), `shot` (the look is the strip's fire look, the flash two pictures of at most two units,
-  the trace one point wide without a gap to the edge of the picture and gone after 120 ms, a wall stops it, a wall or a sprite in front hides it,
+  the trace five points wide across its direction (flat, steep, slanted) without a gap to the edge of the picture and gone after 120 ms, a wall stops it, a wall or a sprite in front hides it,
   the angle, the bird's attack, the monster's trace only, loot and corpse nothing), `hit` (the look, 250 ms, the last line decides), the wrong lines (rejected,
   counted, nothing changes), 400 random shots, and live mode (pictures while a shot is seen, none after). Which look is shown is proved
   with themes whose strips are written in another order, not with the program's own table. `tests/test_control.py` has the lines in its
@@ -1028,9 +1040,10 @@ is set to, not the way there; the sinking cell would still be on its way in the 
 ## Holes and the levels below
 
 The world is a cube of stacked square fields. Every level has the grid of the viewer's (48 x 48 cells) and lies one storey, 128 units,
-under the one above. A **hole** is a floor cell of no thickness at the height of the empty cell; through it the viewer sees the level below,
+under the one above. A **hole** is a floor cell whose floor is `-pov-hole-edge` units (default 16) under the ground, or with `-pov-hole-edge 0` of no thickness at the height of the empty cell; through it the viewer sees the level below,
 with its cells, walls and things, and through the holes of that level the one under it, and so on (a comet drills a shaft through many
-levels). The view only displays: nothing walks through a hole.
+levels). The view only displays: nothing walks through a hole. The hole is a pit of `-pov-hole-edge` units (default 16) under the ground, with a
+broken face on its edges and a rim of lumps ("The pit, the break and the rim"); `-pov-hole-edge 0` gives the floor of no thickness it had before.
 
 ### Lines
 
@@ -1067,6 +1080,54 @@ A hole whose level below is unknown, a hole over a hole whose level below is unk
 as far as the window's far wall does not show (every level has the outer wall of the window, 128 units lower, so a hole over bare floor shows the
 far wall as the viewer's level does).
 
+### The pit, the break and the rim
+
+Option `-pov-hole-edge <depth>`: a whole number of units, 0..`POV_EDGE_MAX` = 96, **default `POV_EDGE_DEFAULT` = 16** (0.5 m); anything else stops
+the program with a message (like `-pov-rise`). No control line, so no capability word and no change to the table "Capabilities". 0 is the hole as
+it was: the floor at the height of the ground, no break face, no rim, every picture byte for byte that of the build before (commit `0f58f0d`).
+
+- **The pit.** The floor of a `hole` cell lies `depth` units under the ground (`kind_height`; the level below is seen through the hole as before,
+  the plane of the hole sits that much lower). On a level below (`below <k>`) a hole is a pit in the same way.
+- **The broken face.** On every edge between a hole and open ground (an empty cell, a door) the step is a wall of its own: the lower texture
+  `POVBRKX`/`POVBRKY` of the theme (`hole_break-side`, 32 units of a crust and two courses of stone with broken-out blocks as shadow; the default pit of 16 shows the crust and the upper course, a deeper one the lower course too and beyond 32 that course again: the texture is 128 units, the deepest pit 96), hung from the ground like the face of a heap. A
+  theme without it, or no theme, shows the face of the rubble (the IWAD's wall). The face is on the level's own edges and on those of a level below. A
+  hole next to a shaft, a ring cell, a wall, a cell, a tower or rubble keeps the texture of that neighbour (it is the higher cell whose face one sees from the hole), so a
+  shaft's gold stays gold; a heap of rubble is at most 32 units high and the pit 16 deeper, so under the heap's 32 units of face the rest of the drop is the heap's own ground.
+- **The rim.** On an edge between a hole and an *empty* cell (not a door: its gate is there) stands a low rim of lumps, the masked middle
+  texture of both sidedefs like the gate of a door (`rim_set`, `POVRIMA`/`B`/`C`; `hole_rim_a/b/c-side`): one texel to the unit upright and two along
+  the edge, as high as the lumps of the three looks reach (15 units in the theme) and with gaps. Which look an edge has is chosen by `cell_hash` of the world
+  position of the hole cell and the side of it: a, b, c, or **none (one edge in three)**, so a row of pieces does not read as a fence and a single hole is not hidden. The
+  texture starts at one of eight places along the edge (`textureoffset`, also by the hash). A theme without the three textures has no rim. The rim stops
+  no body and no sight (it is as low as a heap's smallest, under the eye at 41); it is drawn, and it hides the hole's content where it has a piece: a
+  figure under the hole is hidden behind a piece and seen in a gap. The rim is only on the viewer's level, not on the levels below.
+- **Mid textures of two-sided lines clear the hole mask.** `R_RenderMaskedSegRange` -> `R_DrawMaskedColumn` -> `pov_column_run` clears the mask
+  for every point it draws, as a sprite does (the earlier sentence that they do not was true while the map had none). So the rim and the bars of
+  a gate hide the level below at their points, and not at the points where the texture has no post. Seen in the passes of the levels below the
+  middle textures of the viewer's level are still on the same lines: they are drawn at their own height (0 to 15 or 0 to 64 units over the viewer's floor, the
+  texture hangs from the ceiling, which every level has at the same height) and a ray that crosses that height does so before it reaches the plane of the
+  hole, so it hits them in the first pass already, where they clear the mask. Checked against a build that takes the viewer's middle textures off for the passes of the levels
+  below (18 scenes: holes of two levels, doors with gates next to a hole, figures, three eye heights and angles): 16 pictures are byte for byte the same, two differ by 8 points of the outline (rows 248 to 250);
+  nothing is drawn wrongly, so nothing is done about them.
+- **The id of a masked texture.** A wall plane has an id for the outline pass (`pov_wall_id`, set in `R_StoreWallRange`). A masked middle texture
+  is drawn later, after other walls and sprites, and used to take whatever id was last set: a rim or a gate looked different when a sprite
+  was in the picture. The drawseg now keeps its id (`drawseg_t.povid`) and `R_RenderMaskedSegRange` sets it. A picture without a masked texture is unchanged.
+- **Bodies.** A body over a hole stands on the ground's height: `body_floor` is 0 over a hole with a pit, so the camera, a thing and the muzzle of a shot are not
+  sunk by the depth (the z of the bridge is counted from the floor of the shown level; z < 0 is under the floor of the hole, `povfloor` is the pit's floor, the line
+  under which a sunk body is cut).
+- **A hole that comes or goes** (cells travel, `-pov-rise` > 0): the cell wears its new look, with the face and the rim, from the first step, and its floor travels the
+  depth of the pit in the time of a rise (the speed of every kind: `POV_H_CELL` units in the travel time, so 16 units are 6 steps at the default). A hole that
+  comes is seen as a pit from the first step, with the break face growing as the floor sinks; a hole that goes has the ground's look and no rim at once, its
+  floor rises and fills the pit. In the snap and with `-pov-rise 0` all of it is there at once.
+- **What the see-through loses.** The near lip of a pit hides the floor behind it from a standing eye (41 units). The floor of a pit of `depth` units is seen
+  only farther than the lip's distance times (41 + depth) / 41 behind the lip's line of sight, so the deeper the pit the less of the level below shows. Measured
+  (672 x 324, theme `wueste`, points that change when the level below is known, against the same hole with `-pov-hole-edge 0`): a single cell seen obliquely from 4 cells
+  shows 660 points flat, **0 at 16** and 0 at 32 (at 16 the floor would show only from 712 units, the far wall is at 640: what is seen is the far wall's upper 10 of 16 units and the rim);
+  a hole of 2 x 2 cells from 2.5 cells shows 4,709 flat, **1,514 at 16** (32 %) and 240 at 32. A higher eye (`cam <x> <y> <angle> <z>`) sees more, a larger or nearer hole more, and a pit of 8
+  units nearly everything; the switch trades depth against the view through the hole.
+- **Samples.** `python3 tools/hole_edge_samples.py [--out DIR] [--old-bin BIN]`: four scenes (A a 2 x 2 hole from 2.5 cells, B from 10 cells, C one hole
+  seen obliquely from 4 cells beside a wall and a heap, D close to the edge), off (`0`) and default, 672 x 324 and 1280 x 800, theme `wueste`; with `--old-bin` the
+  pictures of "off" are compared byte for byte with the build before.
+
 ### How it is drawn
 
 Several passes over the same map (the same BSP, the same 48 x 48 sectors), masked:
@@ -1090,8 +1151,7 @@ Several passes over the same map (the same BSP, the same 48 x 48 sectors), maske
    there is no noise. With a theme the darkest colour is the colour of the outline, so a line on a level below shows as that tone among the floor's.
 
 **Not done:** a pass draws the whole picture; clipping it to the columns and rows that hold masked points was not built (it would need a change in
-every column drawer of the engine; the passes stop when no point is masked). Mid textures of two-sided lines (none exist in the map) do not
-clear the mask. What a ray sees below a hole is what the pixel mask lets through: the ray is not stopped by the side walls of the shaft, which would
+every column drawer of the engine; the passes stop when no point is masked). What a ray sees below a hole is what the pixel mask lets through: the ray is not stopped by the side walls of the shaft, which would
 be the thickness of a floor that has none.
 
 ### Measured (`python3 tools/measure_below.py`, 200 pictures, 3 runs, this machine, ms a picture without writing it)
@@ -1119,7 +1179,15 @@ and the sectors are saved once).
 skipped when absent) and levels below without a hole change nothing; the fill and the known and unknown levels; a thing below shows inside the hole and nowhere
 else; two stacked holes show a thing two levels down, and a floor on level 1 hides it; a wall's top is seen from above; a wall and a thing on the viewer's
 level stay in front of a hole; after removing the holes and clearing the levels the pictures equal a run that never had them (with travelling cells and a
-flier meanwhile); the outline; the invalid lines. `tests/test_control.py` feeds the new lines to its fuzz (valid and invalid), also under the sanitizers.
+flier meanwhile); the outline; the invalid lines. `tests/test_control.py` feeds the new lines to its fuzz (valid and invalid), also under the sanitizers. The scenes there run with the
+default pit: the picture outside the hole's see-through area is the picture without the hole except for the pit's break face (`FOOTPRINT`); the test of the line
+of the outline runs with `-pov-hole-edge 0` (nothing outside changes) and with the pit (a few points of line on the outer side of the edge, all touching the area).
+
+`tests/test_hole_edge.py` (`python3 -m unittest tests.test_hole_edge`; `POV_OLD_BIN` the build before the edge, default `out/old/pov-0f58f0d`): `-pov-hole-edge 0` gives the pictures of
+that build byte for byte (three scenes, with and without a theme); without a build before, a flat hole is one colour and nothing else changes; the default is the pit; bad words stop the program;
+the far wall's break face lies under the ground line of the far edge; a theme without the templates has the heap's face and no rim; the templates make the textures; the rim hides a figure
+under the hole at its pieces and shows it in its gaps (themes with a rim pattern of the test: closed, every second block, open); a sprite in the picture does not change the rim; a single hole
+is not hidden by its rim; a body and the camera over the hole stand on the ground; a hole that comes or goes ends as the snap and as the plain ground.
 
 ## Picture size (package P5)
 

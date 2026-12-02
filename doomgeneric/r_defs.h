@@ -354,6 +354,10 @@ typedef struct drawseg_s
     short*		sprtopclip;		
     short*		sprbottomclip;	
     short*		maskedtexturecol;
+
+    // cosmergon-pov: the wall plane id of the seg (pov_wall_id): its masked middle texture is drawn later, after other walls
+    // and sprites have changed pov_wall_id, and must carry the id of its own wall in the outline pass
+    unsigned short	povid;
     
 } drawseg_t;
 

@@ -759,7 +759,7 @@ static int R_ProjectPoint (fixed_t wx, fixed_t wy, fixed_t wz, double* sx, doubl
     return 1;
 }
 
-// A piece of the trace of a shot: the straight line from one point of the world to another, one point wide on the picture.
+// A piece of the trace of a shot: the straight line from one point of the world to another, POV_TRACE_WIDTH points wide on the picture.
 // A straight line of the world is a straight line on the picture, so two projected ends are all it takes; it is drawn
 // (R_DrawTraceLine) after the walls and sprites in front of it have clipped it like a sprite. The piece is short (a vissprite
 // has one depth for the clipping), the trace is several of them.
@@ -777,6 +777,12 @@ void R_ProjectTrace (fixed_t x0, fixed_t y0, fixed_t z0, fixed_t x1, fixed_t y1,
     hi = (int)floor (ax < bx ? bx : ax);
     if (hi < 0 || lo >= viewwidth)
 	return;
+    if (lo < 0)
+	lo = 0;
+    if (hi >= viewwidth)
+	hi = viewwidth - 1;
+    lo -= POV_TRACE_WIDTH / 2;		// the line is widened across its direction: the clipping arrays cover the points of the widening
+    hi += POV_TRACE_WIDTH / 2;
     if (lo < 0)
 	lo = 0;
     if (hi >= viewwidth)
@@ -809,12 +815,20 @@ static void R_DrawTraceLine (vissprite_t* spr)
     const double dx = spr->lx1 - spr->lx0;
     const double dy = spr->ly1 - spr->ly0;
     extern int	columnofs[];
-    int		x;
+    const int	half = POV_TRACE_WIDTH / 2;
+    int		x, first, last;
 
-    for (x = spr->x1 ; x <= spr->x2 ; x++)
+    // the columns the line itself crosses (x1..x2 also hold the points of the widening)
+    first = (int)floor (spr->lx0 < spr->lx1 ? spr->lx0 : spr->lx1);
+    last = (int)floor (spr->lx0 < spr->lx1 ? spr->lx1 : spr->lx0);
+    if (first < 0)
+	first = 0;
+    if (last >= viewwidth)
+	last = viewwidth - 1;
+    for (x = first ; x <= last ; x++)
     {
 	double	t0 = 0.0, t1 = 1.0, y0, y1;
-	int	r0, r1, row;
+	int	r0, r1, row, col, wide;
 
 	if (dx != 0.0)
 	{
@@ -849,16 +863,28 @@ static void R_DrawTraceLine (vissprite_t* spr)
 	    r0 = (int)floor (y0);
 	    r1 = (int)floor (y1);
 	}
+	// a column of one row is flat: five points across (vertical); a run of rows is steep: five points across (horizontal)
+	wide = r0 == r1;
+	if (wide)
+	{
+	    r0 -= half;
+	    r1 += half;
+	}
 	for (row = r0 ; row <= r1 ; row++)
 	{
-	    int p;
+	    for (col = wide ? x : x - half ; col <= (wide ? x : x + half) ; col++)
+	    {
+		int p;
 
-	    if (row <= mceilingclip[x] || row >= mfloorclip[x] || row < 0 || row >= viewheight)
-		continue;
-	    p = row * pov_stride + columnofs[x];
-	    if (pov_over[p] == 0 && pov_over_n < POV_OVER_MAX)
-		pov_over_list[pov_over_n++] = p;
-	    pov_over[p] = (unsigned short)(colour + 1);
+		if (col < spr->x1 || col > spr->x2 || col < 0 || col >= viewwidth)
+		    continue;
+		if (row <= mceilingclip[col] || row >= mfloorclip[col] || row < 0 || row >= viewheight)
+		    continue;
+		p = row * pov_stride + columnofs[col];
+		if (pov_over[p] == 0 && pov_over_n < POV_OVER_MAX)
+		    pov_over_list[pov_over_n++] = p;
+		pov_over[p] = (unsigned short)(colour + 1);
+	    }
 	}
     }
 }

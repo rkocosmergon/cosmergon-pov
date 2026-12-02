@@ -6,7 +6,7 @@
     python3 -m unittest tests.test_fight
 
 A marauder shows the six pictures of a walking cycle while its position changes; `shot <id> <angle>` makes it fire for 300 ms
-(the bird: attack for 300 ms), with a small muzzle flash and a trace one point wide that a wall stops; `hit <id>` makes a marauder
+(the bird: attack for 300 ms), with a small muzzle flash and a trace five points wide that a wall stops; `hit <id>` makes a marauder
 show its hit for 250 ms. Standard library only; starts the headless binary like tests.test_control.
 
 Which look is shown is proved with themes whose strips are written in another order: the picture of "look k" is that of the same
@@ -63,16 +63,16 @@ def tearDownModule():
     WORK.cleanup()
 
 
-def run_with(binary, theme, lines, live=False):
-    args = ["-warp", "1", "1"] + (["-pov-theme", theme] if theme else [])
+def run_with(binary, theme, lines, live=False, size=None):
+    args = ["-warp", "1", "1"] + (["-pov-theme", theme] if theme else []) + (["-pov-size", size] if size else [])
     with tempfile.TemporaryDirectory() as out:
         proc = subprocess.run([binary, "-iwad", tc.IWAD, "-file", MAP, "-pov-control"] + args, input=lines.encode("ascii"),
                               env=tc.engine_env(out), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=120)
         return tc.Result(proc.returncode, proc.stderr.decode("ascii", "replace"), tc.read_frames(out))
 
 
-def run(lines, theme=THEME, binary=None, rejected=0):
-    res = run_with(binary or tc.BIN, theme, lines)
+def run(lines, theme=THEME, binary=None, rejected=0, size=None):
+    res = run_with(binary or tc.BIN, theme, lines, size=size)
     assert res.rc == 0, res.err
     assert res.summary[1] == rejected, res.err
     return res.frames
@@ -108,7 +108,7 @@ def marauder_first(k):
 
 def differing(a, b):
     """The points (x, y) where two pictures differ, in points of the engine's picture: it draws 320 x 200 and the file shows every
-    point twice as wide and high (640 x 400), so a line one point wide is two pixels wide in the file."""
+    point twice as wide and high (640 x 400), so a line one point wide is two pixels wide in the file (the trace is five points wide)."""
     out = set()
     for y in range(tc.H):
         o = tc.HEADER + 3 * y * tc.W
@@ -117,6 +117,20 @@ def differing(a, b):
                 if a[o + 3 * x:o + 3 * x + 3] != b[o + 3 * x:o + 3 * x + 3]:
                     out.add((x // 2, y // 2))
     return out
+
+
+def pixels_differing(a, b, w, h):
+    """The points where two pictures of the size w x h (one point a pixel of the file) differ."""
+    out = set()
+    for y in range(h):
+        o = tc.HEADER + 3 * y * w
+        if a[o:o + 3 * w] != b[o:o + 3 * w]:
+            out.update((x, y) for x in range(w) if a[o + 3 * x:o + 3 * x + 3] != b[o + 3 * x:o + 3 * x + 3])
+    return out
+
+
+def colours_at(frame, points, w):
+    return {frame[tc.HEADER + 3 * (y * w + x):][:3] for x, y in points}
 
 
 def colours(frame, points):
@@ -255,7 +269,7 @@ class Shots(unittest.TestCase):
         self.assertEqual(got[1 + FIRE], stand, "and standing again after %d steps (300 ms)" % FIRE)
         self.assertEqual(got[1 + FIRE + 3], stand)
 
-    def test_the_trace_is_one_point_wide_runs_to_the_end_of_its_range_and_is_seen_120_ms(self):
+    def test_the_trace_is_five_points_wide_runs_to_the_end_of_its_range_and_is_seen_120_ms(self):
         got = shot_run(ages=10)
         fire = got[1 + 6]
         for age in range(TRACE):
@@ -263,30 +277,61 @@ class Shots(unittest.TestCase):
             first = min(x for x, _y in line)
             trace = sorted(p for p in line if p[0] >= first + 2)          # the muzzle flash is in the first points
             self.assertTrue(trace, "age %d" % age)
-            cols = [x for x, _y in trace]
-            self.assertEqual(len(cols), len(set(cols)), "one point in every column: it is one point wide (age %d)" % age)
-            self.assertEqual(cols, list(range(cols[0], cols[-1] + 1)), "and it has no gap (age %d)" % age)
+            cols = sorted({x for x, _y in trace})
+            self.assertEqual(cols, list(range(cols[0], cols[-1] + 1)), "no gap (age %d)" % age)
+            for x in cols:
+                rows = sorted(y for cx, y in trace if cx == x)
+                self.assertEqual(rows, list(range(rows[0], rows[0] + 5)), "five points in every column (age %d, x %d)" % (age, x))
             self.assertEqual(len(colours(got[1 + age], trace)), 1, "one colour")
-            self.assertEqual(len({y for _x, y in trace}), 1, "a line across the picture")
+            self.assertEqual(len({y for _x, y in trace}), 5, "a band across the picture")
             self.assertGreater(cols[-1], 280, "12 m: it runs to the right edge of the picture from 3 cells away")
         self.assertEqual(differing(got[1 + TRACE], fire), set(), "after 120 ms the trace is gone")
         self.assertEqual(differing(got[1 + TRACE + 1], fire), set())
 
+    def test_the_trace_is_five_points_across_its_direction_flat_steep_and_slanted(self):
+        # -pov-size 320x200: a point of the engine is a pixel of the file; the trace of a shot against the same scene without it
+        up = "cam 26.5 22.5 90\n"
+        cases = [("flat", SIDE, thing("marauder", 26.5, 25.5, 0), 0, "col"),
+                 ("steep", up, thing("monster", 26.7, 23.6, 0), 260, "row"),
+                 ("slanted", up, thing("marauder", 25.0, 25.5, 0), 30, "col")]
+        for name, cam, shooter, angle, along in cases:
+            got = run(cam + shooter + "next\nshot 1 %d\n" % angle + "next\n" * 10, size="320x200")
+            line = pixels_differing(got[1], got[7], 320, 200)
+            if name != "steep":
+                first = min(x for x, _y in line)
+                line = {p for p in line if p[0] >= first + 3}              # the flash is in the first points
+            self.assertGreater(len(line), 100, name)
+            key = (lambda p: p[0]) if along == "col" else (lambda p: p[1])
+            other = (lambda p: p[1]) if along == "col" else (lambda p: p[0])
+            counts = []
+            for k in sorted({key(p) for p in line}):
+                across = sorted(other(p) for p in line if key(p) == k)
+                counts.append(len(across))
+                self.assertLessEqual(len(across), 6, "%s: at most 6 (a slanted line shifts by one) at %d" % (name, k))
+                self.assertEqual(across[-1] - across[0] + 1, len(across), "%s: no gap across at %d" % (name, k))
+            self.assertGreaterEqual(counts.count(5), 0.9 * len(counts), "%s: five points across nearly everywhere %r" % (name, sorted(set(counts))))
+            self.assertGreaterEqual(min(counts), 4, name)
+            self.assertEqual(len(colours_at(got[1], line, 320)), 1, "%s: one colour" % name)
+
     def test_the_muzzle_flash_is_two_pictures_and_two_units_at_most(self):
         got = shot_run(ages=10)
-        fire = got[1 + 6]
-        flash = []
-        for age in range(FLASH):
-            line = differing(got[1 + age], fire)
-            first = min(x for x, _y in line)
-            near = sorted(p for p in line if p[0] < first + 2)
-            flash.append((near, colours(got[1 + age], near)))
-            # 2 units at 3 cells (384 units) are 1.7 points of the engine's picture
-            self.assertLessEqual(max(y for _x, y in near) - min(y for _x, y in near) + 1, 3)
-            self.assertLessEqual(len(near), 6)
-        self.assertEqual(flash[0], flash[1], "the first picture stands for two steps")
-        self.assertEqual(flash[2], flash[3])
-        self.assertNotEqual(flash[0][1], flash[2][1], "two pictures (a bright one and a dim one)")
+        # The trace, five points wide, is seen for the same four steps as the flash and its first points run through the flash. So
+        # the flash is measured where it changes: its two pictures (2 steps each) follow each other while the trace stands still,
+        # and what changes between them is the flash. The bright tone is the trace's: it shows only where it sticks out of the band.
+        half = FLASH // 2
+        before, after = got[1 + half - 1], got[1 + half]
+        change = differing(before, after)
+        self.assertTrue(change)
+        # 2 units at 3 cells (384 units) are 1.7 points of the engine's picture
+        self.assertLessEqual(max(y for _x, y in change) - min(y for _x, y in change) + 1, 3)
+        self.assertLessEqual(len(change), 6)
+        self.assertEqual(differing(got[1], got[2]), set(), "the first picture stands for two steps")
+        self.assertEqual(differing(got[1 + half], got[1 + half + 1]), set(), "and the second one for two")
+        self.assertEqual(len(colours(after, change)), 1, "the dim tone")
+        self.assertNotEqual(colours(before, change), colours(after, change), "two pictures (a bright one and a dim one)")
+        trace = differing(got[1 + FLASH], got[1])
+        self.assertTrue(colours(got[1], trace - change) and colours(after, change).isdisjoint(colours(got[1], trace - change)),
+                        "the dim tone is not the trace's")
 
     def test_a_wall_stops_the_trace(self):
         # the marauder at 25.5 fires east; the wall (27, 25) lies on the line, and a point behind it is where the trace would go on
@@ -360,8 +405,9 @@ class Shots(unittest.TestCase):
         for age in range(TRACE):
             line = differing(got[1 + age], rest[1 + age])
             self.assertTrue(line, age)
-            cols = [x for x, _y in line]
-            self.assertEqual(len(cols), len(set(cols)), "one point wide: no flash, no thick part (age %d)" % age)
+            cols = {x for x, _y in line}
+            for x in cols:
+                self.assertEqual(len([1 for cx, _y in line if cx == x]), 5, "five points wide: no flash, no thick part (age %d)" % age)
             self.assertEqual(len(colours(got[1 + age], line)), 1)
         for age in range(TRACE, 12):
             self.assertEqual(got[1 + age], rest[1 + age], age)

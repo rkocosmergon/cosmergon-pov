@@ -365,6 +365,46 @@ def gate_patch() -> bytes:
     return struct.pack("<hhhh", GATE_W, GATE_H, 0, 0) + struct.pack(f"<{GATE_W}i", *offsets) + bytes(body)
 
 
+# The edge of a hole (pov_control.c, `-pov-hole-edge <depth>`; templates `assets/surfaces/hole_*`, tools/make_surfaces.py): the face of
+# the broken floor (`BREAK_NAMES`, the lower texture, like the faces of a heap) and the rim on the edge towards open ground: three looks
+# of a few low lumps with gaps (`RIM_NAMES`), a masked texture like the gate: one texel to the unit upright and two along the edge, so
+# the template's rows (2 to the unit) are taken two by two, the lower of the two, the upper where the lower is empty. The texture is
+# as high as the lumps of the three looks reach (the engine hangs its lowest row on the ground). A theme built without these
+# templates has neither; the program then shows the break with the heap's face and no rim.
+RIM_NAMES = ("POVRIMA", "POVRIMB", "POVRIMC")
+RIM_W = 256
+BREAK_NAMES = ("POVBRKX", "POVBRKY")
+RIM_TEMPLATES = ("hole_rim_a-side", "hole_rim_b-side", "hole_rim_c-side")
+BREAK_TEMPLATE = "hole_break-side"
+BREAK_REPEAT_FROM = 32      # rows of the template: below its last row the lower course (rows 32..63) repeats
+
+
+def edge_templates() -> bool:
+    return all(os.path.exists(surface_template(name)) for name in RIM_TEMPLATES + (BREAK_TEMPLATE,))
+
+
+def rim_texels() -> list[list[list[int | None]]]:
+    """The three looks as grids of texels (row 0 the top), all of the same height: the rows that any of them reaches."""
+    looks = [figures.read_template(surface_template(name))[0] for name in RIM_TEMPLATES]
+    top = min(next((y for y, row in enumerate(g) if any(v is not None for v in row)), len(g)) for g in looks)
+    rows = len(looks[0])
+    height = (rows - top + 1) // 2
+    out = []
+    for grid in looks:
+        texels: list[list[int | None]] = []
+        for t in range(height):
+            low, high = rows - 1 - 2 * t, rows - 2 - 2 * t
+            texels.append([a if a is not None else b for a, b in zip(grid[low], grid[high] if high >= 0 else [None] * RIM_W)])
+        texels.reverse()
+        out.append(texels)
+    return out
+
+
+def rim_patch(texels: list[list[int | None]]) -> bytes:
+    """The picture lump of one look (a Doom picture of RIM_W columns; a column is one post per run of solid rows)."""
+    return figures.patch_lump(texels, 0, 0)
+
+
 def name8(text: str) -> bytes:
     return text.encode("ascii").ljust(8, b"\0")
 
@@ -495,6 +535,18 @@ def surfaces() -> dict:
             tex[name_y] = rows_y
             tex[name_x] = [bytearray(to_x.get(v2, v2) for v2 in r) for r in rows_y]
             flats[name_flat] = b"".join(bytes(r) for r in top)
+    if edge_templates():
+        # the face of a broken floor: the template's rows (the crust and two courses, 32 units), below them its lower course again
+        # (a break is as deep as the switch says, up to POV_EDGE_DEPTH_MAX); the faces x from the faces y as for a heap
+        ids = I_ROLE["wall"]
+        to_x = {ids["y0"]: ids["x0"], ids["y1"]: ids["x1"]}
+        for base_y, base_x in list(to_x.items()):
+            to_x.update(dict(zip(art.TW[base_y], art.TW[base_x])))
+        side, _l, _t = figures.read_template(surface_template(BREAK_TEMPLATE))
+        rows_y = [bytearray(side[i if i < len(side) else BREAK_REPEAT_FROM + (i - len(side)) % (len(side) - BREAK_REPEAT_FROM)])
+                  for i in range(art.N)]
+        tex[BREAK_NAMES[1]] = rows_y
+        tex[BREAK_NAMES[0]] = [bytearray(to_x.get(v2, v2) for v2 in r) for r in rows_y]
     flat_ids = {"cell": "cell", "own": "own", "wall": "wall", "tower": "tower"}
     for kind, (letter, styles, _slots) in TOP_STYLES.items():
         ids = I_ROLE[flat_ids[kind]]
@@ -664,6 +716,11 @@ def build_theme(name: str, fog: float | None = None, clouds=None) -> list[tuple[
     lumps.append(("PQGATE", gate_patch()))
     pnames.append("PQGATE")
     defs.append((GATE, GATE_W, GATE_H, [len(pnames) - 1]))
+    if edge_templates():
+        for look, (tex, texels) in enumerate(zip(RIM_NAMES, rim_texels())):
+            lumps.append(("PQRIM%d" % look, rim_patch(texels)))
+            pnames.append("PQRIM%d" % look)
+            defs.append((tex, RIM_W, len(texels), [len(pnames) - 1]))
     lumps.append(("PNAMES", struct.pack("<i", len(pnames)) + b"".join(name8(p) for p in pnames)))
 
     blob, offsets = bytearray(), []

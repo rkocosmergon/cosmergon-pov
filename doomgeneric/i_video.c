@@ -459,6 +459,8 @@ void I_SetPalette (byte* palette)
     /* performance boost:
      * map to the right pixel format over here! */
 
+    POV_FieldPalette(palette);      // cosmergon-pov: the bunk's field mixes colours of this palette
+
     for (i=0; i<256; ++i ) {
         colors[i].a = 0;
         // cosmergon-pov: a theme's colours are exact (the gamma table is not the identity)

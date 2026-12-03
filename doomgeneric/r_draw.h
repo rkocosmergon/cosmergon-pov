@@ -30,6 +30,17 @@ extern int		dc_x;
 // cosmergon-pov: outline pass (r_draw.c)
 extern unsigned short *pov_idbuf;
 extern unsigned short pov_wall_id;
+// cosmergon-pov (COSMERGON.md, "The bunk's field"): a column of the force field, drawn by R_RenderMaskedSegRange for a middle
+// texture of the field: every texel of an index with a weight in pov_field_alpha is mixed into the picture under it by the table
+// pov_field_tab[texel][what is there]. pov_veil (NULL: the field is not drawn) keeps, per point, 1 + the index that was there
+// before the first veil lay on it (the outline pass reads the classes from it).
+extern unsigned char pov_field_tab[256][256];
+extern unsigned char pov_field_alpha[256];
+extern unsigned short *pov_veil;
+extern int pov_veil_hits;
+void R_DrawFieldColumn (void);
+extern int pov_field_tex0;           // the first of the field's textures (they are numbered one after the other), -1 none
+extern int pov_field_texn;           // how many
 // cosmergon-pov: holes in the floor (pov_control.c, COSMERGON.md "Holes and the levels below"). The floor plane with the
 // picture number `numflats` is a hole: R_MapPlane fills it with pov_hole_fill and marks it in pov_hole_mask (NULL: no mark).
 extern unsigned char *pov_hole_mask;

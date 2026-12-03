@@ -94,6 +94,11 @@ short*		maskedtexturecol;
 //
 // R_RenderMaskedSegRange
 //
+// cosmergon-pov: the textures of the bunk's field (pov_control.c, field_init): a masked column of one of them is drawn mixed into
+// what is behind it, not copied (R_DrawFieldColumn).
+int pov_field_tex0 = -1;
+int pov_field_texn = 0;
+
 void
 R_RenderMaskedSegRange
 ( drawseg_t*	ds,
@@ -104,6 +109,7 @@ R_RenderMaskedSegRange
     column_t*	col;
     int		lightnum;
     int		texnum;
+    int		field;
     
     // Calculate light table.
     // Use different light tables
@@ -113,6 +119,8 @@ R_RenderMaskedSegRange
     frontsector = curline->frontsector;
     backsector = curline->backsector;
     texnum = texturetranslation[curline->sidedef->midtexture];
+    // cosmergon-pov: the bunk's field is drawn by a column function of its own
+    field = texnum >= pov_field_tex0 && texnum < pov_field_tex0 + pov_field_texn && pov_field_tex0 >= 0;
 	
     lightnum = (frontsector->lightlevel >> LIGHTSEGSHIFT)+extralight;
 
@@ -153,6 +161,8 @@ R_RenderMaskedSegRange
 			
     if (fixedcolormap)
 	dc_colormap = fixedcolormap;
+    if (field)
+	colfunc = R_DrawFieldColumn;
     
     // draw the columns
     for (dc_x = x1 ; dc_x <= x2 ; dc_x++)
@@ -182,6 +192,8 @@ R_RenderMaskedSegRange
 	}
 	spryscale += rw_scalestep;
     }
+    if (field)
+	colfunc = basecolfunc;
 	
 }
 

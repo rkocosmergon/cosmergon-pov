@@ -18,6 +18,7 @@ A theme replaces, for the program, everything the picture is coloured from:
   POVTHEME  switches, the light level of all sectors, class and rank of each colour index for
             the outline pass (pov_control.c)
   POVINK    per stroke index the colour a thinned point is set back to, and whether it is a floor stroke
+  POVFIELD  the bunk's field: weight and shine per colour index, the names of its eight pictures (pov_control.c field_init)
   POVX      the geometry (texels to the unit) and 16 weighted slots of variants per kind; the engine picks a
             slot from the WORLD position of a cell (pov_control.c, `origin` line)
 Load with `-pov-theme <file>` (the file is added after the map, its lumps win). The theme's own
@@ -56,6 +57,7 @@ import sky_art  # noqa: E402
 import theme_day  # noqa: E402
 import theme_art as art  # noqa: E402
 import ring_art  # noqa: E402
+import field_art  # noqa: E402
 
 NAVY = (0x1A, 0x23, 0x32)
 SKY_FIRST = art.SKY_FIRST  # first palette index of the sky bands, 156..; band 0 is at the horizon
@@ -178,6 +180,8 @@ def build_palette(theme: dict) -> list[tuple[int, int, int]]:
     for small, fleck in art.FLECK_OF_SMALL.items():
         pal[small] = pal[fleck]
         pal[art.SMALL_TWIN[small]] = NAVY
+    for index, rgb in field_art.COLOURS.items():       # the bunk's field shines: the same in every light, in every theme
+        pal[index] = rgb
     return pal
 
 
@@ -403,6 +407,19 @@ def rim_texels() -> list[list[list[int | None]]]:
 def rim_patch(texels: list[list[int | None]]) -> bytes:
     """The picture lump of one look (a Doom picture of RIM_W columns; a column is one post per run of solid rows)."""
     return figures.patch_lump(texels, 0, 0)
+
+
+def povfield_lump() -> bytes:
+    """The bunk's field (pov_control.c field_init): `POVF`, version 1, the number of pictures, 2 reserved bytes, the weight of a
+    texel of each colour index (256 bytes, 0 none), its shine (256 bytes) and the names of the pictures' textures (padded to POV_FIELD_MAX = 8)."""
+    alpha, shine = bytearray(256), bytearray(256)
+    for index, weight in field_art.ALPHA.items():
+        alpha[index] = weight
+        shine[index] = field_art.SHINE[index]
+    names = b"".join(name8(n) for n in field_art.NAMES).ljust(64, b"\0")
+    out = b"POVF" + bytes([1, field_art.FRAMES, 0, 0]) + bytes(alpha) + bytes(shine) + names
+    assert len(out) == 8 + 256 + 256 + 64
+    return out
 
 
 def name8(text: str) -> bytes:
@@ -689,6 +706,7 @@ def build_theme(name: str, fog: float | None = None, clouds=None) -> list[tuple[
         ("POVX", povx_lump()),
         ("POVRING", povring_lump()),
         ("POVRUB", povrub_lump()),
+        ("POVFIELD", povfield_lump()),
         ("POVINK", povink_lump()),
         ("POVSKY", povsky_lump()),
         ("POVWLD", sky_art.world_lump(clouds)),
@@ -716,6 +734,10 @@ def build_theme(name: str, fog: float | None = None, clouds=None) -> list[tuple[
     lumps.append(("PQGATE", gate_patch()))
     pnames.append("PQGATE")
     defs.append((GATE, GATE_W, GATE_H, [len(pnames) - 1]))
+    for k, texels in enumerate(field_art.pictures()):       # the bunk's field: consecutive textures, a picture each
+        lumps.append(("PQFLD%d" % k, figures.patch_lump(texels, 0, 0)))
+        pnames.append("PQFLD%d" % k)
+        defs.append((field_art.NAMES[k], field_art.FIELD_W, field_art.FIELD_H, [len(pnames) - 1]))
     if edge_templates():
         for look, (tex, texels) in enumerate(zip(RIM_NAMES, rim_texels())):
             lumps.append(("PQRIM%d" % look, rim_patch(texels)))

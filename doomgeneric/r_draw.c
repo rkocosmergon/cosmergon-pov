@@ -1110,3 +1110,41 @@ unsigned short pov_over[POV_MAX_W * POV_MAX_H];
 int pov_over_list[POV_OVER_MAX];
 int pov_over_n = 0;
 int pov_over_on = 0;
+
+// cosmergon-pov (COSMERGON.md, "The bunk's field"): the force field's column. The same source and steps as a masked column
+// (mask 127), but a texel is not copied: what is under it is replaced by pov_field_tab[texel][under]. No colormap: the field
+// shines, it is not lit by the cell's light.
+unsigned char pov_field_tab[256][256];
+unsigned char pov_field_alpha[256];
+unsigned short *pov_veil = NULL;
+int pov_veil_hits = 0;
+
+void R_DrawFieldColumn (void)
+{
+    int			count = dc_yh - dc_yl;
+    byte*		dest;
+    unsigned short*	veil;
+    fixed_t		frac;
+    const int		stride = pov_stride;
+
+    if (count < 0 || pov_veil == NULL)
+	return;
+    dest = ylookup[dc_yl] + columnofs[dc_x];
+    veil = pov_veil + (dest - I_VideoBuffer);
+    frac = dc_texturemid + (dc_yl-centery)*dc_iscale;
+    pov_veil_hits++;
+    do
+    {
+	const byte texel = dc_source[(frac>>FRACBITS)&127];
+
+	if (pov_field_alpha[texel] != 0)
+	{
+	    if (*veil == 0)
+		*veil = (unsigned short)(*dest + 1);
+	    *dest = pov_field_tab[texel][*dest];
+	}
+	dest += stride;
+	veil += stride;
+	frac += dc_iscale;
+    } while (count--);
+}

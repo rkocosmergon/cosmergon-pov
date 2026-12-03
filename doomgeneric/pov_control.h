@@ -43,6 +43,9 @@
 
 int POV_ControlEnabled(void);
 
+// The palette that is set now (768 bytes, called by I_SetPalette): the bunk's field mixes the colours of it ("The bunk's field").
+void POV_FieldPalette(const unsigned char *palette);
+
 // The HUD on the finished true-colour picture (w x h points, 0x00RRGGBB), called by I_FinishUpdate (COSMERGON.md, "HUD").
 void POV_ControlHudOverlay(uint32_t *buf, int w, int h);
 

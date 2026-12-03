@@ -26,6 +26,7 @@ License: GPL-2.0 (see `LICENSE`, unchanged).
   Local equivalent: `make -f Makefile.pov SDL2_CONFIG=<prefix>/bin/sdl2-config SDL2_STATIC=1`.
 - `tests/test_size.py`, `tools/measure_size.py`: picture size (package P5, "Picture size" below).
 - `tools/ring_art.py`, `tools/ring_samples.py`, `tools/measure_rim.py`, `tests/test_ring.py`: the field's rim, a ring of cells one storey high with bunks and shaft portals as recesses ("The field's rim").
+- `tools/field_art.py`, `tools/field_samples.py`, `tests/test_field.py`: the bunk's field, a see-through crackling surface over the opening of a bunk in which a marauder stands (`R_DrawFieldColumn` in `doomgeneric/r_draw.c`, `field_update` in `pov_control.c`; "The bunk's field").
 - `tests/test_rise.py`, `tools/rise_samples.py`, `tools/measure_rise.py`: cells rise out of the ground and sink into it ("Rise and sink").
 - `assets/figures/`, `tools/figures.py`, `tools/make_figures.py`, `tests/test_figures.py`: the game's own figures as sprites of the themes ("Own figures").
 - `tests/test_flight.py`, `tools/bird_samples.py`, `tools/measure_flight.py`: the bird beats its wings and swings while it moves and perches when it stands ("Flying and perching").
@@ -194,7 +195,7 @@ writes every 64th frame.
 
 `d_main.c` (tick and start), `r_things.c` (no weapon; vissprite overflow is an error; 64-bit compare in
 `R_ProjectSprite`, an overflow of `tz << 2` found by UBSan; a sprite point covers a hole point, `R_DrawMaskedColumn`), `r_things.h` (limit 256 plus the shots, `r_defs.h` the overlay fields of a vissprite; the overlay of a shot, "Walking and fighting"),
-and for the holes ("Holes and the levels below") `r_plane.c` (`R_MapPlane`, `R_DrawPlanes`), `r_draw.c`, `r_draw.h`, `i_video.c`, `i_video.h`. Each is marked
+and for the holes ("Holes and the levels below") `r_plane.c` (`R_MapPlane`, `R_DrawPlanes`), `r_draw.c`, `r_draw.h`, `i_video.c`, `i_video.h`; for the bunk's field ("The bunk's field") `r_segs.c` (`R_RenderMaskedSegRange`), `r_draw.c`, `r_draw.h`, `i_video.c` (`I_SetPalette`). Each is marked
 `// cosmergon-pov:`.
 
 ### Tests
@@ -435,6 +436,64 @@ sector has no thin wall.
   (what the bridge sends for a field of `dim`: `world`, `origin`, the rows, a few cells inside, the shaft floor at half height in `schacht-innen`).
 - Measure: `python3 tools/measure_rim.py [--bin ...]`.
 - Tests: `python3 -m unittest tests.test_ring tests.test_kinds`.
+
+## The bunk's field
+
+A bunk (`alcove`) in which a marauder stands has a **see-through, crackling surface over its opening** towards the field (the
+force field of the bunk: the sleeper is held in it). Nothing is sent for it: no line, no capability. The program derives it, and a
+theme brings the pictures; without them (an older theme) nothing is drawn and nothing else changes.
+
+- **Occupied** is a bunk in whose cell lies the position of a thing of the kind `marauder` (any `thing` line of it, `x`, `y` in
+  cells: the cell of the position, `field_update`). Worked out anew in every frame from the things as they are then, so a `thing` that moves
+  in or out, a `gone`, a changed kind (`loot` instead of `marauder`) or a changed cell (`cell ... ring` over the bunk) changes the field
+  with the next frame; in live mode a picture is due when a bunk that may be in view changed or its picture of the loop is next. A marauder in the
+  field cell before the bunk, beside it, or a `monster`, `loot`, `bird`, `corpse` in the bunk, gives no field.
+- **Where.** The line between the bunk and its neighbour towards the field (`s_open`, the direction that "The field's rim" derives from
+  `world` and `origin`; without `world` the bunk has no known opening and shows no field), on both sides, as the middle texture of both
+  sidedefs, over the whole opening (floor to the bunk's ceiling, 70 units) and across the whole cell edge (128 units). It is the same way
+  as the gate of a door ("Doors"): drawn, seen through, stops nothing. Only if the neighbour is open ground (`empty`).
+- **The own bunk.** The camera is no thing. A bunk in which the camera stands shows a field only if a `thing` of the kind `marauder`
+  stands in that cell as well (a bridge that sends the viewer's own body does that); then the field is seen from inside, with the same
+  surface. Without such a thing the own bunk has none.
+- **See-through: a mixing table and a column drawer of its own.** The engine's masked textures know only "a point or none". Here a
+  texel of the field is mixed into the picture under it: `R_DrawFieldColumn` (`r_draw.c`, chosen in `R_RenderMaskedSegRange` for the
+  textures of the field) sets, for every texel with a weight, `pov_field_tab[texel][what is there]`. The table (256 x 256, `field_table`) is made
+  from the palette that is set (`I_SetPalette` tells `POV_FieldPalette`; made again after every palette change, so the time of day
+  is followed): for each texel colour and each colour under it the nearest palette index to the mix. Integer arithmetic, no random:
+  the same input gives the same bytes.
+  - weight (256ths) and **shine** per texel index (lump below): glass (shine 0) is dimmed over a dark ground and kept over a light
+    one (0.4 .. 1.2 of its colour by the luminance of what is under it), so a tint stays a tint; a light (shine 255) keeps its colour. A
+    weight of 255 covers (a thread, a spark).
+  - Candidates for the result: every colour of the palette except the colours of lines (the outline pass owns them), strokes of
+    the thinning pass and unused entries (magenta). The theme keeps **nine free entries** for the field (`field_art.COLOURS`), among
+    them a ramp of five cyans: a theme's palette has none of its own (the sky of B is yellow), without the ramp every mix would land on a grey.
+  - The field adds **no line**: the outline pass reads, for a point under the field, the colour that was there before (`pov_veil`,
+    1 + the index, set where the first veil lies), so a body behind the field keeps its outline and the field makes none of its own.
+  - The levels below ("Holes and the levels below") show no field (`pov_veil` is NULL for their passes: the field of the viewer's own
+    level only).
+  - Limits: a field stays as bright as it is at any distance (no haze: it shines); two fields in a line (looking through two bunks) mix twice;
+    the strokes of a texture under the field (the navy joints) are not thinned and show as dark teal lines about twice as wide as outside.
+- **Crackle.** `POV_FIELD_STEPS` (5) steps a picture on the program's clock (35 steps a second, the virtual clock of blocking mode: one frame is one step),
+  8 pictures in a loop (1.14 s), each bunk by its own offset from its WORLD position (`cell_hash`, so a bunk keeps it when the window moves;
+  the bunks of a wall are not in step). The pictures (`tools/field_art.py`): a calm veil in two weights with a band that climbs once in
+  the loop, seven hair-thin faint tracks across the opening, each with a bright stretch that travels along it (head: a spark), a thin
+  glow at both sides and along the top. The weights of the whole picture are the same in every picture (nothing flashes); the last picture is
+  followed by the first without a jump (`tests/test_field.py`, `Pictures`).
+- **Theme lump `POVFIELD`** (optional, 584 bytes, `tools/make_theme.py` `povfield_lump`): `POVF`, version 1, the number of pictures n (1..8),
+  2 reserved bytes; 256 bytes the weight per colour index (0: no texel of that index is drawn), 256 bytes the shine; 8 names of 8 bytes, the textures of the
+  pictures (`POVFLD0`..`POVFLD7`, 256 x 70 texels, one picture lump each, `PQFLD0`.., **numbered one after the other**: the engine knows
+  the field by that range). A wrong size, magic or version ends the start with a message; **a missing picture
+  or no lump: no field, no error.** An older program ignores the lump (and the textures).
+- **Without the lump, or without a marauder in a bunk, a picture is byte for byte that of the build before** (`tests/test_field.py`, `NoField`,
+  reference build in `POV_OLD_BIN`).
+- Measured (`python3 tools/measure_field.py`, 400 pictures, 4 runs, this machine, ms a picture without writing it, the 16 bunks of the south wall
+  all in view, 16 cells away): 672 x 324: 4.19 without a field, 4.54 with 16 fields (+0.35); 1280 x 800: 18.06 and 19.32 (+1.3), about 7 percent.
+  The drawer costs what a masked column costs (a table lookup a point); the work is the area of the fields in the picture. Between the build
+  before the field and this one the same scene without any field measured about 1 ms (6 percent) slower at 1280 x 800 and 0.3 ms at 672 x 324, also with a theme
+  without the lump (where no field code runs): a difference of the builds that this change does not explain (memory layout is the guess, not measured).
+- Samples: `python3 tools/field_samples.py [--size 672x324] [--dim 32]` writes `out/muster-kraftfeld/kraftfeld-<A|B|C>-<view>-<size>.png`; views `frontal`,
+  `frontal-weit` (the occupied bunk between empty ones), `schraeg`, `von-innen`, `phase-1` and `phase-2` (ten steps apart), and `frontal-nacht`, `schraeg-nacht` (midnight).
+- Tests: `python3 -m unittest tests.test_field`.
 
 ## Rubble
 

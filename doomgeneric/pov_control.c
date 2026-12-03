@@ -2959,6 +2959,7 @@ static unsigned char s_is_outline[256];    // 1 for every index a line can have
 static unsigned char s_class[256];
 static unsigned char s_rank[256];
 static unsigned char *s_shot = NULL;       // copy of the picture the outline is derived from
+static unsigned short s_veil[POV_MAX_W * POV_MAX_H];   // under the bunk's field: 1 + the colour that was there ("The bunk's field")
 static int s_ink_on = 0;                   // lump POVINK: the strokes are thinned on the picture (ink_pass)
 static unsigned char s_ink_repl[256];      // per colour index: what a thinned stroke point becomes (0: no stroke)
 static unsigned char s_ink_floor[256];     // 1: a stroke on a floor
@@ -3487,6 +3488,17 @@ static void outline_pass(void)
     int lines = 0, grown = 0;
 
     memcpy(s_shot, I_VideoBuffer, (size_t)w * h);
+    if (pov_veil_hits > 0)
+    {
+        // a point under the bunk's field has the class of what lies under it: the field adds no line of its own
+        for (k = 0; k < w * h; k++)
+        {
+            if (s_veil[k] != 0)
+            {
+                s_shot[k] = (unsigned char)(s_veil[k] - 1);
+            }
+        }
+    }
     for (y = 0; y < h; y++)
     {
         for (x = 0; x < w; x++)
@@ -3539,6 +3551,8 @@ static void outline_pass(void)
         I_VideoBuffer[grow_points[k]] = s_outline_of[s_shot[grow_points[k]]];
     }
 }
+
+static void field_init(void);
 
 static void init_world(void)
 {
@@ -3598,6 +3612,7 @@ static void init_world(void)
     hole_edge_from_command_line();
     theme_init();
     ink_init();
+    field_init();
     variants_init();
     hole_variants();
     door_variants();
@@ -3870,6 +3885,245 @@ static void below_passes(void)
     memset(s_mask_new, 0, points);
 }
 
+// ---------------------------------------------------------------------------------------
+// The bunk's field (COSMERGON.md, "The bunk's field"). A bunk (`alcove`) in which a marauder stands has a see-through
+// crackling surface over its opening towards the field. "Occupied" is derived here from the things the bridge sends: the
+// position of a thing of the kind `marauder` lies in the cell of the bunk. The surface is a middle texture of both sidedefs of
+// the opening line, like the gate of a door, but drawn by R_DrawFieldColumn: mixed into the picture, not copied. Lump POVFIELD
+// of a theme (optional): 0..3 "POVF", 4 version (1), 5 the number of pictures n (1..POV_FIELD_MAX), 6..7 reserved; 8..263 per
+// colour index the weight of a texel of that index (0: none; 1..255 of 256: how much of it replaces what is under it), 264..519
+// per colour index its shine (0: the colour is like tinted glass, as bright as what lies under it makes it; 255: a light, its
+// colour as it is); then n names of 8 bytes, the textures of the pictures (they must be numbered one after the other: the
+// engine knows the field by that range). A theme without the lump, or without a picture of it: no field, nothing else changes.
+// ---------------------------------------------------------------------------------------
+#define POV_FIELD_LUMP     "POVFIELD"
+#define POV_FIELD_MAX      8
+#define POV_FIELD_STEPS    5        // steps one picture is shown: 35 a second, 7 pictures a second
+#define POVFIELD_LUMP_SIZE (8 + 256 + 256 + 8 * POV_FIELD_MAX)
+
+static int s_field_n = 0;                           // pictures of the field; 0: no field
+static unsigned char s_field_pal[768];              // the palette that is set (POV_FieldPalette)
+static int s_field_stale = 1;                       // the mixing table does not belong to s_field_pal
+static unsigned char s_field_shine[256];            // per texel index: 0 tinted glass .. 255 light (lump POVFIELD)
+static unsigned short s_field_cur[POVC_CELLS];      // per bunk: 1 + the texture of its opening now, 0 none
+static signed char s_field_dir[POVC_CELLS];         // and the direction of that opening
+
+void POV_FieldPalette(const unsigned char *palette)
+{
+    memcpy(s_field_pal, palette, sizeof(s_field_pal));
+    s_field_stale = 1;
+}
+
+static void field_init(void)
+{
+    const int lump = W_CheckNumForName(POV_FIELD_LUMP);
+    const unsigned char *data;
+    short first;
+    int n, i;
+
+    s_field_n = 0;
+    pov_field_tex0 = -1;
+    pov_field_texn = 0;
+    memset(pov_field_alpha, 0, sizeof(pov_field_alpha));
+    if (lump < 0 || !s_theme_on)
+    {
+        return;
+    }
+    if (W_LumpLength(lump) != POVFIELD_LUMP_SIZE)
+    {
+        I_Error("pov-control: POVFIELD must be %d bytes, it has %d", POVFIELD_LUMP_SIZE, W_LumpLength(lump));
+    }
+    data = W_CacheLumpNum(lump, PU_STATIC);
+    n = data[5];
+    if (memcmp(data, "POVF", 4) != 0 || data[4] != 1 || n < 1 || n > POV_FIELD_MAX)
+    {
+        I_Error("pov-control: POVFIELD has the wrong magic, version or number of pictures");
+    }
+    first = (short)R_CheckTextureNumForName((char *)(data + 8 + 512));
+    for (i = 0; i < n; i++)
+    {
+        // a missing picture is not drawn, it never ends the view: no field
+        if (first < 0 || R_CheckTextureNumForName((char *)(data + 8 + 512 + 8 * i)) != first + i)
+        {
+            return;
+        }
+    }
+    memcpy(pov_field_alpha, data + 8, 256);
+    memcpy(s_field_shine, data + 8 + 256, 256);
+    pov_field_tex0 = first;
+    pov_field_texn = n;
+    s_field_n = n;
+    memset(s_field_cur, 0, sizeof(s_field_cur));
+    s_field_stale = 1;
+}
+
+// The mixing table for the palette that is set: for each texel index of the field and each colour under it, the palette index
+// nearest to the mix (weights in 256ths; a texel of the full weight is itself: a light that covers). Not a colour a line is drawn
+// in (the outline pass owns those), not a stroke of the thinning pass, not a colour a theme leaves unused (magenta). The cyans a
+// theme keeps in its palette for the field are candidates like any other. Equal distances: the lower index.
+static void field_table(void)
+{
+    int src, dst, k;
+
+    for (src = 0; src < 256; src++)
+    {
+        const int a = pov_field_alpha[src];
+
+        if (a == 0)
+        {
+            continue;
+        }
+        for (dst = 0; dst < 256; dst++)
+        {
+            int mix[3], best = -1;
+
+            if (a == 255)
+            {
+                pov_field_tab[src][dst] = (unsigned char)src;
+                continue;
+            }
+            long best_d = 0;
+
+            // the colour the texel has over this ground: a light as it is, glass as bright as the ground makes it
+            // (0.4 .. 1.2 of its colour by the ground's luminance), so a tint stays a tint on a dark and on a light ground
+            const int lum = (2126 * s_field_pal[3 * dst] + 7152 * s_field_pal[3 * dst + 1] + 722 * s_field_pal[3 * dst + 2]) / 10000;
+            const int glass = 102 + (205 * lum) / 255;                           // 256ths: 0.4 .. 1.2
+            const int scale = (glass * (255 - s_field_shine[src]) + 256 * s_field_shine[src]) / 255;
+
+            for (k = 0; k < 3; k++)
+            {
+                int colour = (s_field_pal[3 * src + k] * scale) >> 8;
+
+                colour = colour > 255 ? 255 : colour;
+                mix[k] = (s_field_pal[3 * dst + k] * (256 - a) + colour * a + 128) >> 8;
+            }
+            for (k = 0; k < 256; k++)
+            {
+                const unsigned char *c = s_field_pal + 3 * k;
+                long d;
+                int rm, dr, dg, db;
+
+                if (s_is_outline[k] || (s_ink_on && s_ink_repl[k] != 0)
+                    || (c[0] == 255 && c[1] == 0 && c[2] == 255))
+                {
+                    continue;
+                }
+                rm = (mix[0] + c[0]) / 2;
+                dr = mix[0] - c[0];
+                dg = mix[1] - c[1];
+                db = mix[2] - c[2];
+                d = (long)(512 + rm) * dr * dr + 1024L * dg * dg + (long)(767 - rm) * db * db;
+                if (best < 0 || d < best_d)
+                {
+                    best = k;
+                    best_d = d;
+                }
+            }
+            pov_field_tab[src][dst] = (unsigned char)(best < 0 ? dst : best);
+        }
+    }
+    s_field_stale = 0;
+}
+
+// The picture of the field a bunk shows at the clock: the pictures in turn, every bunk by its own offset (from its world position,
+// so it keeps it when the window moves) so that they do not crackle in step.
+static int field_picture(int cell)
+{
+    const int wx = s_origin_x + cell % POVC_GRID;
+    const int wy = s_origin_y + cell / POVC_GRID;
+
+    return (int)((s_step / POV_FIELD_STEPS + (cell_hash(wx, wy, 4711) >> 8)) % (unsigned)s_field_n);
+}
+
+static void field_hang(int cell, int d, int tex)
+{
+    const int other = neighbour(cell, d);
+    int i;
+
+    for (i = 0; i < 2; i++)
+    {
+        side_t *side = &sides[i == 0 ? s_facing[cell][d] : s_facing[other][opposite(d)]];
+
+        side->midtexture = (short)tex;
+        side->rowoffset = 0;        // the texture hangs from the lower ceiling (the bunk's, 70 units) and is as high
+    }
+}
+
+// Whether the bunk may be in the picture (live mode: a picture is due only for a field one can see).
+static int field_in_view(int cell)
+{
+    const mobj_t *cam = players[consoleplayer].mo;
+    const double cx = -3072.0 + 128.0 * (cell % POVC_GRID) + 64.0;
+    const double cy = -3072.0 + 128.0 * (cell / POVC_GRID) + 64.0;
+    const double dx = cx - cam->x / 65536.0, dy = cy - cam->y / 65536.0;
+    const double dist = sqrt(dx * dx + dy * dy);
+    double off;
+
+    if (dist <= 192.0)
+    {
+        return 1;
+    }
+    off = atan2(dy, dx) - (double)cam->angle * (2.0 * M_PI / 4294967296.0);
+    off = fabs(remainder(off, 2.0 * M_PI));
+    return off < (double)clipangle * (2.0 * M_PI / 4294967296.0) + asin(100.0 / dist);
+}
+
+// Hangs the field on the opening of every occupied bunk and takes it off the others, with the picture the clock says. Returns 1
+// when a bunk that may be in view changed (a picture is due).
+static int field_update(void)
+{
+    unsigned char occupied[POVC_CELLS];
+    int cell, i, due = 0;
+
+    if (s_field_n == 0)
+    {
+        return 0;
+    }
+    memset(occupied, 0, sizeof(occupied));
+    for (i = 0; i < POVC_MAX_THINGS; i++)
+    {
+        const pov_thing_t *t = &s_things[i];
+
+        if (t->used && t->linked && strcmp(s_thing_kind[t->kind].name, "marauder") == 0)
+        {
+            occupied[t->mo.subsector - subsectors] = 1;
+        }
+    }
+    for (cell = 0; cell < POVC_CELLS; cell++)
+    {
+        int want = 0, d = -1;
+
+        if (s_look_of[cell] == K_ALCOVE && occupied[cell] && s_open[cell] >= 0)
+        {
+            const int other = neighbour(cell, s_open[cell]);
+
+            if (other >= 0 && s_look_of[other] == K_EMPTY)
+            {
+                d = s_open[cell];
+                want = 1 + pov_field_tex0 + field_picture(cell);
+            }
+        }
+        if (want != (int)s_field_cur[cell])
+        {
+            if (s_field_cur[cell])
+            {
+                field_hang(cell, s_field_dir[cell], 0);
+            }
+            if (want)
+            {
+                field_hang(cell, d, want - 1);
+            }
+            s_field_cur[cell] = (unsigned short)want;
+            s_field_dir[cell] = (signed char)d;
+            if (field_in_view(cell))
+            {
+                due = 1;
+            }
+        }
+    }
+    return due;
+}
+
 static unsigned long s_drawn_step = 0;   // the clock at the last frame
 
 static void render_frame(void)
@@ -3885,6 +4139,7 @@ static void render_frame(void)
     s_drawn_step = s_step;
     rise_update();
     gate_update();
+    field_update();
     if (s_trace)
     {
         int c;
@@ -3919,7 +4174,22 @@ static void render_frame(void)
     pov_hole_hits = 0;
     pov_hole_fill = (unsigned char)POV_DarkestIndex();
     pov_over_on = 1;            // the overlay of the shots belongs to the viewer's own level
+    if (s_field_n > 0)
+    {
+        // the field's veil (what was under it) is kept for this level's picture only; the levels below show none
+        if (s_field_stale)
+        {
+            field_table();
+        }
+        if (pov_veil_hits > 0)
+        {
+            memset(s_veil, 0, sizeof(s_veil));
+        }
+        pov_veil_hits = 0;
+        pov_veil = s_veil;
+    }
     R_RenderPlayerView(&players[consoleplayer]);
+    pov_veil = NULL;
     pov_over_on = 0;
     if (pov_hole_hits > 0)
     {
@@ -3996,6 +4266,10 @@ void POV_ControlTick(void)
     if (s_live && s_step != s_drawn_step && things_changed())
     {
         s_dirty = 1;        // a wing beat, a swing or a landing: only when the picture would differ
+    }
+    if (s_live && s_step != s_drawn_step && field_update())
+    {
+        s_dirty = 1;        // the field of a bunk in view crackles on: its next picture
     }
     if (s_quit)
     {

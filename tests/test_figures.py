@@ -38,7 +38,8 @@ ALLOWED = {art.I_OUTLINE} | {art.I_ROLE[r][k] for r in art.ROLES for k in ("t0",
 EXPECTED_NAMES = sorted(["TROO%s%d" % (letter, n) for letter in "ABCDEFGHIJKLMN" for n in range(1, 9)] + ["BOSS%s%d" % (letter, n) for letter in "ABCDEFGHIJKL" for n in range(1, 9)]
                         + ["HEAD%s%d" % (letter, n) for letter in "ABCDE" for n in range(1, 9)] + ["POL5A0", "BPAKA0"]
                         + ["PUFFA0", "PUFFB0", "PUFFC0"]
-                        + ["BAR1A0", "FCANA0", "SMITA0"])      # the deployables: bomb, mega bomb, mine, one look from every side
+                        + ["BAR1A0", "FCANA0", "SMITA0"]      # the deployables: bomb, mega bomb, mine, one look from every side
+                        + ["MISL%s0" % letter for letter in "ABCDEFGH"])      # the comet (cos20 #923)
 
 
 def setUpModule():
@@ -289,7 +290,7 @@ class Lumps(unittest.TestCase):
                 checked += 1
                 width, height, _left, top, columns = parse_patch(data)
                 small = name.startswith("PUFF")        # the flash and the point of a shot: 2 x 2 and 1 x 1 units
-                self.assertTrue(small or (8 <= width <= (160 if name.startswith("BOSS") else 128) and 8 <= height <= 128), name)    # the monster on four legs is up to 4.4 m wide
+                self.assertTrue(small or name.startswith("MISL") or (8 <= width <= (160 if name.startswith("BOSS") else 128) and 8 <= height <= 128), name)    # the monster on four legs is up to 4.4 m wide
                 self.assertEqual(len(columns), width)
                 values = {v for posts in columns for _f, run in posts for v in run}
                 self.assertLessEqual(values, ALLOWED, name)

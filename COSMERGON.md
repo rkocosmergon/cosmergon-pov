@@ -32,6 +32,7 @@ License: GPL-2.0 (see `LICENSE`, unchanged).
 - `tests/test_flight.py`, `tools/bird_samples.py`, `tools/measure_flight.py`: the bird beats its wings and swings while it moves and perches when it stands ("Flying and perching").
 - `tests/test_below.py`, `tools/measure_below.py`: holes in the floor and the levels below them, seen through the holes ("Holes and the levels below").
 - `tests/test_hole_edge.py`, `tools/hole_edge_samples.py`, `assets/surfaces/hole_*`: the pit of a hole, its broken face and the rim of lumps on it ("Holes and the levels below", "The pit, the break and the rim").
+- `tools/make_effects.py`, `assets/effects/`, `assets/surfaces/plague_*`, `tests/test_effects.py`: the grey plague, the comet and the solar flare (cos20 #923, "Effects").
 - One upstream change: `doomgeneric/i_system.c` skips the zenity error dialog when
   `POV_NO_ERROR_DIALOG` is defined (set in `Makefile.headless`). The message still goes to stderr.
 
@@ -166,6 +167,9 @@ corner; angles in degrees, 0 = east, counter-clockwise.
 | `origin <x> <y>` | world coordinates of cell 0, 0 of the window (default 0 0); the look of a cell follows its world position (see "Themes"). The cell lines keep using window coordinates | x, y integers within +-1,000,000 |
 | `shaft <x> <y> <h>` | the floor of a shaft, in units; both cells of the shaft; capability `shaft` ("The field's rim") | x, y 0..47, h integer -512..100 |
 | `below <k> row <y> <48 characters>`, `below <k> cell <x> <y> <kind>`, `below <k> thing <id> <kind> <x> <y> <angle>`, `below <k> gone <id>`, `below <k> clear` | the level k storeys under the viewer's: the same lines as for the viewer's level, one level at a time; capability `below` ("Holes and the levels below") | k integer 1..16, the rest as for the line without `below` |
+| `plague <x> <y> <mask>` | the plague on a square of the window: bit 0 the floor, bit 1 the block standing on it; mask 0 = gone; capability `plague` ("Effects") | x, y 0..47, mask 0..3 |
+| `flare <s>` | the solar flare: the share still to run, 0 = none; capability `flare` ("Effects") | s integer 0..1000 |
+| `comet <id> <x0> <y0> <z0> <x1> <y1> <z1> <ms>`, `comet <id> end` | a comet flies from (x0, y0, z0) to (x1, y1, z1) in `ms`, or is taken away; capability `comet` ("Effects") | id 1..23 of a-z 0-9 _ -; x, y within +-100000 (squares, may lie outside the window), z within +-1000 (storeys over the camera's), ms 1..600000 |
 | `quit` | end | |
 
 A line that is not exactly one of these is rejected as a whole, counted, and changes nothing; the first
@@ -248,6 +252,9 @@ The file `capabilities` next to the program (built by `make -f Makefile.headless
 | `below` | `below <k> row`, `below <k> cell`, `below <k> thing`, `below <k> gone`, `below <k> clear` ("Holes and the levels below") |
 | `fight` | `shot <id> <angle>`, `hit <id>`; the marauder's walking cycle needs no line but belongs to the word ("Walking and fighting") |
 | `fall` | the optional last number of `cam` and `thing`, the height of the feet ("Falling") |
+| `plague` | `plague <x> <y> <mask>` ("Effects") |
+| `flare` | `flare <s>` ("Effects") |
+| `comet` | `comet <id> ...`, `comet <id> end` ("Effects") |
 | `hud` | `hud do <text>`, `hud on <text>`, `hud where <text>`, `hud say <text>` ("HUD"; the lines are drawn only by a program that also lists `hudtext`) |
 | `hudtext` | the same lines, drawn as readable text in true colour, and `hud rows <n>`, `hud colours <rrggbb> <rrggbb>`; `hud say` replaces the mission line for 6 s ("HUD") |
 
@@ -1358,3 +1365,49 @@ at 1280 x 800.
 
 The window build is not tested here (SDL2 was not installed; the file passes `gcc -fsyntax-only` against a
 stub of the SDL2 declarations it uses and has not run).
+
+## Effects
+
+Three lines of cos20 #923 make what the server knows visible in the first-person view. Each has its capability word (`plague`, `flare`,
+`comet`, "Capabilities"); a program built with `make -f Makefile.headless NO_EFFECTS=1` (binary `cosmergon-pov-headless-noeffects`,
+`capabilities-noeffects`) has none of them: the lines are unknown lines (rejected, counted) and its pictures are the old ones
+(`tests/test_effects.py`, `Gate`). A line is at most ten fields now (the comet's has nine). The pictures need a theme; without one the
+lines are taken and only the flare shows (tint, no sun, no sparks).
+
+**Pictures.** Own work of the project (the graphics workshop's renders: `plague_floor`, `plague_cell`, `comet_model`, the sun), reduced by
+`python3 tools/make_effects.py <picture-dir>` to templates of palette indices (`assets/surfaces/plague_{floor,cell}-p{0,1,2}.png`,
+`assets/effects/{comet-*,sun-p*,spark-*}.png`, the format of the figures). The layout has no grey: the plague and the smoke are the tower's
+violet tones, the fire the wall's and the own colour's, so a plague is a violet coat on a sand ground. `make_theme.py` puts them in:
+textures `PLX0..2`, `PLY0..2` and flats `PLF0..2` for the plague, the sprite `MISL` A..H for the comet, the lumps `POVSUN0..2` and
+`POVSPK0..2` for the flare. A theme PWAD grows by about 0.4 MB (317,504 bytes of the new lumps and the six patches of the plague faces).
+
+**Plague** (`plague x y mask`). A square with a mask wears the plague instead of its own look: bit 0 on open ground (and a door) the
+floor flat, bit 1 on a cell, own, wall or tower the faces and the top. It creeps: the three phases follow the clock,
+`POV_PLAGUE_BEAT` = 21 steps (0.6 s) each, a square a phase ahead of the next by its world position. Mask 0 gives the square its look back
+(byte for byte). The mask belongs to the square, not to its kind: a block that is taken away and set again stays plagued. The faces are
+256 texels over 128 units; a wall of 64 units shows the upper half of the texture (the plague grows from the foot of a face: on a wall it
+stays under the shown part).
+
+**Flare** (`flare s`). The strength follows s at most as fast as a swing of `POV_FLARE_SWING` = 105 steps (3 s) takes, so the fade in is
+3 s and the fade out after `flare 0` too. It is the palette: gold (`0xffc46a`) mixed in up to 28 percent and 10 percent overexposed, in 32
+steps (`pal_apply`; each step is under 3 percent of the light). With a theme: the sun disc on the sky (`POV_SUN_AZIMUTH` 50 degrees,
+`POV_SUN_ELEVATION` 17, 14 degrees wide, only on sky points, so clouds and walls cover it), three pulse phases 0, 1, 2, 1, sparks and a
+crackle of short jagged lines in from the edges. Everything that is not the slow ramp changes on one clock: a beat of `POV_FLARE_BEAT` = 12
+steps, 2.9 a second at 35 steps a second, under the 3 flashes a second of WCAG 2.3.1 (`tests/test_effects.py`, `Flare`: no window of one
+second has more than three changed pictures, and each change lies on the beat).
+
+**Comet** (`comet <id> x0 y0 z0 x1 y1 z1 ms`). Up to four comets at a time (a fifth is taken and not drawn). The head flies along the line
+in `ms`, from the time the line comes; the same id again starts over, `comet <id> end` takes it away. x and y are squares as in `cell`
+(the centre of the square; they may lie outside the window), z is in storeys of 128 units over the camera's level. The head is the sprite
+`MISL` A (fire, about 6 m high), behind it on the line six more: fire, fire, light smoke, light smoke, dark smoke, dark smoke, each in
+the picture of the render. They are things of their own (not the ids 0..255), linked into the sector of their point every picture. The
+head and the trail are cut by walls like any sprite. When the head reaches z = 0 it is the impact: head and trail are gone and a flash
+(`MISL` H) stands for `POV_COMET_FLASH` = 14 steps (0.4 s), not nearer than `POV_COMET_FLASH_NEAR` = 640 units (a flash that near would fill the picture; at 640 units it covers half a percent of it, measured). A line whose z never reaches 0 flies to its end and stays there until `end`.
+**The hole is not drawn here:** it comes from the `cell` lines, the program fakes nothing.
+
+**Tests.** `python3 -m unittest tests.test_effects`: the lines (good, 28 bad ones, a bad line changes nothing), the gate (the build without
+the words ignores all three, the file beside it lacks them), the plague (visible, removal restores the picture, the two bits, creeping
+in three phases and no faster than the beat, the same lines again, kind changes, no theme), the flare (a 3 s ramp up and down and the old
+picture back byte for byte, gold, strength, the sun where the sun is and nowhere else, the pulse bound, the constants held against the
+theme, no theme), the comet (flies and comes down, the speed is the line's, the flash and under a fifth of the picture, `end`, the same
+id again, no hole of its own, no theme, five comets), the pictures in the theme. `tests/test_kinds.py` has the three probes.

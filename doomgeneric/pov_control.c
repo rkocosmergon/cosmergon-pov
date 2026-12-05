@@ -237,6 +237,13 @@ enum { LOOK_GLIDE = 0, LOOK_UP = 1, LOOK_DOWN = 2, LOOK_PERCHED = 3, LOOKS = 4 }
 #else
 #define POV_FIGHT_ON 1
 #endif
+// The three effects of cos20 #923 (COSMERGON.md, "Effects"): `plague`, `flare`, `comet`. Built with -DPOV_NO_EFFECTS the program has none
+// of them: the lines are unknown lines and the capabilities file lacks the three words (Makefile.headless NO_EFFECTS=1).
+#ifdef POV_NO_EFFECTS
+#define POV_EFFECTS_ON 0
+#else
+#define POV_EFFECTS_ON 1
+#endif
 #define POV_MS_STEPS(ms)   (((ms) * POV_STEPS_PER_SEC + 500) / 1000)
 // The HUD (COSMERGON.md, "HUD"). Built with -DPOV_NO_HUD the program has no `hud` lines (unknown lines) and no key H, and the
 // capabilities file lacks the word `hud` (Makefile.headless NO_HUD=1).
@@ -891,6 +898,50 @@ static void edge_offset_set(int cell, int d, int kind, int ok)
     sides[s_facing[other][opposite(d)]].textureoffset = at;
 }
 
+// The grey plague (cos20 #923, "Effects"): `plague x y mask` (bit 0 the floor, bit 1 the block standing on it). A square with a mask wears
+// the theme's plague textures (PLX/PLY0..2 for the faces, PLF0..2 for the floor) instead of its own; the three phases creep with the
+// clock, POV_PLAGUE_BEAT steps each (0.6 s), a square a phase ahead of the next by its world position. Without a theme: no picture.
+#define POV_PLAGUE_BEAT 21
+static unsigned char s_plague[POVC_CELLS];
+static int s_plague_n = 0;              // squares with a mask
+static int s_plague_phase = 0;          // the global phase the squares were looked at last
+static short s_plague_tex[3][2];
+static short s_plague_flat[3];
+static int s_plague_art = -1;           // -1 not looked for yet, 0 the theme has none, 1 it has
+
+static int plague_art(void)
+{
+    if (s_plague_art < 0)
+    {
+        s_plague_art = s_theme_on && W_CheckNumForName("PLF0") >= 0 && R_CheckTextureNumForName("PLX0") >= 0;
+        if (s_plague_art)
+        {
+            int p;
+
+            static const char *const x[3] = { "PLX0", "PLX1", "PLX2" }, *const y[3] = { "PLY0", "PLY1", "PLY2" };
+            static const char *const f[3] = { "PLF0", "PLF1", "PLF2" };
+
+            for (p = 0; p < 3; p++)
+            {
+                s_plague_tex[p][0] = tex_num(x[p]);
+                s_plague_tex[p][1] = tex_num(y[p]);
+                s_plague_flat[p] = flat_num(f[p]);
+            }
+        }
+    }
+    return s_plague_art;
+}
+
+static int plague_phase_of(int wx, int wy)
+{
+    return (s_plague_phase + (int)(cell_hash(wx, wy, 555u) >> 8) % 3) % 3;
+}
+
+static int plague_block(int kind)
+{
+    return kind == K_CELL || kind == K_WALL || kind == K_TOWER || kind == K_OWN;
+}
+
 static void relook_neighbours(int cell);
 
 static void set_look(int cell, int kind)
@@ -910,6 +961,11 @@ static void set_look(int cell, int kind)
         edges = ground_edges(wx, wy);
     }
     sector->floorpic = s_flatnum[fk][cell_hash(wx, wy, (unsigned)fk * 8 + 7) >> 8 & (POV_SLOTS - 1)][edges];
+    if (POV_EFFECTS_ON && s_plague[cell] && plague_art()
+        && (((s_plague[cell] & 1) && (kind == K_EMPTY || is_door(kind))) || ((s_plague[cell] & 2) && plague_block(kind))))
+    {
+        sector->floorpic = s_plague_flat[plague_phase_of(wx, wy)];
+    }
     for (d = 0; d < 4; d++)
     {
         int other = neighbour(cell, d);
@@ -936,6 +992,10 @@ static void set_look(int cell, int kind)
             if (s_edge_depth > 0 && ok == K_HOLE && is_ground_kind(kind))
             {
                 tex = top = edge_break_tex(s_origin_x + other % POVC_GRID, s_origin_y + other / POVC_GRID, opposite(d));
+            }
+            if (POV_EFFECTS_ON && (s_plague[cell] & 2) && plague_block(kind) && plague_art())
+            {
+                tex = top = s_plague_tex[plague_phase_of(wx, wy)][d >> 1];
             }
             sides[s_facing[other][opposite(d)]].bottomtexture = tex;
             sides[s_facing[other][opposite(d)]].toptexture = top;
@@ -1967,7 +2027,7 @@ static void commit(void)
 // ---------------------------------------------------------------------------------------
 // Parser: one line -> one validated command. Nothing is applied before the whole line is valid.
 // ---------------------------------------------------------------------------------------
-typedef enum { OP_CELL, OP_ROW, OP_THING, OP_GONE, OP_SHOT, OP_HIT, OP_CAM, OP_LIGHT, OP_NEXT, OP_SIZE, OP_ORIGIN, OP_DAYTIME, OP_CLOUDS, OP_WORLD, OP_CUBE, OP_NOCUBE, OP_SHAFT, OP_BELOW_ROW, OP_BELOW_CELL, OP_BELOW_THING, OP_BELOW_GONE, OP_BELOW_CLEAR, OP_HUD, OP_HUD_ROWS, OP_HUD_COLOURS, OP_QUIT } op_t;
+typedef enum { OP_CELL, OP_ROW, OP_THING, OP_GONE, OP_SHOT, OP_HIT, OP_CAM, OP_LIGHT, OP_NEXT, OP_SIZE, OP_ORIGIN, OP_DAYTIME, OP_CLOUDS, OP_WORLD, OP_CUBE, OP_NOCUBE, OP_SHAFT, OP_BELOW_ROW, OP_BELOW_CELL, OP_BELOW_THING, OP_BELOW_GONE, OP_BELOW_CLEAR, OP_HUD, OP_HUD_ROWS, OP_HUD_COLOURS, OP_PLAGUE, OP_FLARE, OP_COMET, OP_QUIT } op_t;
 
 typedef struct
 {
@@ -1980,6 +2040,8 @@ typedef struct
     double x, y, angle;
     unsigned char row[POVC_GRID];
     unsigned int cp[POV_HUD_CHARS];     // hud: the text as code points, cut to POV_HUD_CHARS
+    int    cm[7];                       // comet: x0 y0 z0 x1 y1 z1 ms (ms 0: `end`)
+    char   name[24];                    // comet: the id
     int    ncp;
 } command_t;
 
@@ -2284,7 +2346,7 @@ static const char *parse_below(char **tok, int ntok, command_t *c)
 static const char *parse_line(const unsigned char *line, size_t len, command_t *c)
 {
     char buf[POVC_MAX_LINE + 1];
-    char *tok[8];
+    char *tok[10];
     int ntok = 0;
     size_t i;
     char *p;
@@ -2442,7 +2504,7 @@ static const char *parse_line(const unsigned char *line, size_t len, command_t *
         {
             break;
         }
-        if (ntok == 8)
+        if (ntok == 10)
         {
             return "too many fields";
         }
@@ -2703,6 +2765,60 @@ static const char *parse_line(const unsigned char *line, size_t len, command_t *
         c->op = OP_CLOUDS;
         return parse_int(tok[1], 0, POVC_MAX_CLOUDS, &c->a) ? NULL : "clouds must be an integer 0..10,000,000 (seconds)";
     }
+    if (POV_EFFECTS_ON && strcmp(tok[0], "plague") == 0)
+    {
+        if (ntok != 4)
+        {
+            return "plague needs <x> <y> <mask>";
+        }
+        c->op = OP_PLAGUE;
+        if ((err = parse_cell_coord(tok[1], &c->a)) != NULL || (err = parse_cell_coord(tok[2], &c->b)) != NULL)
+        {
+            return err;
+        }
+        return parse_int(tok[3], 0, 3, &c->kind) ? NULL : "plague mask must be an integer 0..3";
+    }
+    if (POV_EFFECTS_ON && strcmp(tok[0], "flare") == 0)
+    {
+        if (ntok != 2)
+        {
+            return "flare needs <strength>";
+        }
+        c->op = OP_FLARE;
+        return parse_int(tok[1], 0, 1000, &c->a) ? NULL : "flare strength must be an integer 0..1000";
+    }
+    if (POV_EFFECTS_ON && strcmp(tok[0], "comet") == 0)
+    {
+        static const long lo[7] = { -100000, -100000, -1000, -100000, -100000, -1000, 1 };
+        static const long hi[7] = { 100000, 100000, 1000, 100000, 100000, 1000, 600000 };
+        size_t n;
+        int i;
+
+        if (ntok != 3 && ntok != 9)
+        {
+            return "comet needs <id> end or <id> <x0> <y0> <z0> <x1> <y1> <z1> <ms>";
+        }
+        n = strlen(tok[1]);
+        if (n < 1 || n >= sizeof(c->name) || strspn(tok[1], "abcdefghijklmnopqrstuvwxyz0123456789_-") != n)
+        {
+            return "comet id must be 1..23 characters of a-z 0-9 _ -";
+        }
+        c->op = OP_COMET;
+        memcpy(c->name, tok[1], n + 1);
+        if (ntok == 3)
+        {
+            c->cm[6] = 0;
+            return strcmp(tok[2], "end") == 0 ? NULL : "comet: after the id only end or the track";
+        }
+        for (i = 0; i < 7; i++)
+        {
+            if (!parse_int(tok[2 + i], lo[i], hi[i], &c->cm[i]))
+            {
+                return "comet: x y z within +-100000, +-100000, +-1000 and ms 1..600000";
+            }
+        }
+        return NULL;
+    }
     if (strcmp(tok[0], "quit") == 0)
     {
         if (ntok != 1)
@@ -2715,14 +2831,514 @@ static const char *parse_line(const unsigned char *line, size_t len, command_t *
     return "unknown command";
 }
 
+
+// ---------------------------------------------------------------------------------------
+// The solar flare and the comet (cos20 #923, COSMERGON.md, "Effects")
+// ---------------------------------------------------------------------------------------
+// `flare s` (s 0..1000, the share of the eruption still to run): the strength follows s, at most one thousandth in 105/1000 of a step
+// (a full swing takes 3 s, that is the fade in and the fade out). It tints the palette gold and overexposes it (pal_apply, in 32 steps),
+// puts the sun disc on the sky (three phases, changing at most every POV_FLARE_BEAT steps = 2.9 a second: WCAG 2.3.1), a few sparks and
+// a crackle at the edge of the picture; all of them are drawn from the same beat, so nothing flashes faster than that.
+#define POV_FLARE_BEAT   12
+#define POV_FLARE_SWING  105            // steps a full swing 0..1000 takes: 3 s
+#define POV_FLARE_LEVELS 32
+#define POV_SUN_AZIMUTH  50.0           // degrees, counter-clockwise from east, where the sun disc stands in the world
+#define POV_SUN_ELEVATION 17.0
+#define POV_SUN_SIZE_DEG 14.0           // its angular width
+#define POV_SKY_FIRST    156            // tools/theme_art.py SKY_FIRST: the sky's gradient indices (the disc is drawn only on them)
+#define POV_SKY_BANDS    16             // tools/make_theme.py SKY_BANDS
+static unsigned long s_drawn_step_effects = 0;   // the clock at the last frame, as the effects saw it
+static int s_flare_target = 0;
+static int s_flare_cur = 0;             // 0..1000
+static unsigned long s_flare_at = 0;    // the clock when s_flare_cur was last moved
+static int s_flare_level = 0;           // the tint now in the palette, 0..POV_FLARE_LEVELS
+static unsigned char s_base_pal[768];
+static int s_base_pal_set = 0;
+
+static void pal_apply(void)
+{
+    static const int mix[3] = { 0xff, 0xc4, 0x6a };
+    unsigned char out[768];
+    const double f = s_flare_level / (double)POV_FLARE_LEVELS;
+    int i;
+
+    if (!s_base_pal_set)
+    {
+        return;
+    }
+    for (i = 0; i < 768; i++)
+    {
+        double v = s_base_pal[i];
+
+        v += (mix[i % 3] - v) * 0.28 * f;       // the gold of the eruption
+        v *= 1.0 + 0.10 * f;                    // overexposed: the light colours clip
+        out[i] = (unsigned char)(v > 255.0 ? 255 : v + 0.5);
+    }
+    I_SetPalette(out);
+}
+
+// Sets the palette the scene has by itself (the time of day, the theme's PLAYPAL) and puts the flare's tint on it.
+static void pal_set(const unsigned char *pal)
+{
+    memcpy(s_base_pal, pal, sizeof(s_base_pal));
+    s_base_pal_set = 1;
+    pal_apply();
+}
+
+// A picture of the theme (lump of the picture format) as plain indices, 255 where nothing is.
+typedef struct
+{
+    int w, h, left, top;
+    unsigned char *px;
+} pov_pic_t;
+
+static int pic_load(pov_pic_t *pic, const char *name)
+{
+    const int lump = W_CheckNumForName((char *)name);
+    const unsigned char *data;
+    int x, y;
+
+    if (lump < 0)
+    {
+        return 0;
+    }
+    data = W_CacheLumpNum(lump, PU_STATIC);
+    pic->w = (short)(data[0] | data[1] << 8);
+    pic->h = (short)(data[2] | data[3] << 8);
+    pic->left = (short)(data[4] | data[5] << 8);
+    pic->top = (short)(data[6] | data[7] << 8);
+    pic->px = Z_Malloc((size_t)pic->w * pic->h, PU_STATIC, NULL);
+    memset(pic->px, 255, (size_t)pic->w * pic->h);
+    for (x = 0; x < pic->w; x++)
+    {
+        const unsigned char *post = data + (data[8 + 4 * x] | data[9 + 4 * x] << 8 | data[10 + 4 * x] << 16 | data[11 + 4 * x] << 24);
+
+        while (*post != 0xff)
+        {
+            for (y = 0; y < post[1]; y++)
+            {
+                pic->px[(size_t)(post[0] + y) * pic->w + x] = post[3 + y];
+            }
+            post += post[1] + 4;
+        }
+    }
+    return 1;
+}
+
+static pov_pic_t s_sun[3], s_spark[3];
+static int s_flare_art = -1;            // -1 not looked for yet, 0 none, 1 the theme has the sun and the sparks
+
+static int flare_art(void)
+{
+    if (s_flare_art < 0)
+    {
+        static const char *const sun[3] = { "POVSUN0", "POVSUN1", "POVSUN2" }, *const spark[3] = { "POVSPK0", "POVSPK1", "POVSPK2" };
+        int p;
+
+        s_flare_art = s_theme_on;
+        for (p = 0; p < 3 && s_flare_art; p++)
+        {
+            s_flare_art = pic_load(&s_sun[p], sun[p]) && pic_load(&s_spark[p], spark[p]);
+        }
+    }
+    return s_flare_art;
+}
+
+// The strength follows the target at most as fast as the swing; a new palette when the level of the tint changes.
+static void flare_update(void)
+{
+    const unsigned long passed = s_step - s_flare_at;
+    int level;
+
+    s_flare_at = s_step;
+    if (s_flare_cur != s_flare_target)
+    {
+        const long way = (long)(passed > POV_FLARE_SWING ? POV_FLARE_SWING : passed) * 1000 / POV_FLARE_SWING;
+
+        s_flare_cur = s_flare_target > s_flare_cur ? (s_flare_cur + way > s_flare_target ? s_flare_target : (int)(s_flare_cur + way))
+                                                   : (s_flare_cur - way < s_flare_target ? s_flare_target : (int)(s_flare_cur - way));
+    }
+    level = (s_flare_cur * POV_FLARE_LEVELS + 500) / 1000;
+    if (level != s_flare_level)
+    {
+        s_flare_level = level;
+        pal_apply();
+    }
+}
+
+static unsigned flare_hash(unsigned a, unsigned b)
+{
+    unsigned h = a * 0x9E3779B1u ^ (b + 0x7F4A7C15u) * 0x85EBCA6Bu;
+
+    h ^= h >> 15;
+    h *= 0xC2B2AE35u;
+    return h ^ (h >> 13);
+}
+
+static void px_put(int x, int y, unsigned char v)
+{
+    if (x >= 0 && y >= 0 && x < pov_view_w && y < pov_view_h)
+    {
+        I_VideoBuffer[(size_t)y * pov_stride + x] = v;
+    }
+}
+
+// The pulse the sun and the sparks follow: 0, 1, 2, 1, 0 ... one phase for POV_FLARE_BEAT steps.
+static int flare_pulse(unsigned long step)
+{
+    static const int seq[4] = { 0, 1, 2, 1 };
+
+    return seq[(step / POV_FLARE_BEAT) % 4];
+}
+
+static void flare_draw_pic(const pov_pic_t *pic, int cx, int cy, double scale, int sky_only)
+{
+    const int w = (int)(pic->w * scale + 0.5), h = (int)(pic->h * scale + 0.5);
+    int x, y;
+
+    for (y = 0; y < h; y++)
+    {
+        for (x = 0; x < w; x++)
+        {
+            const int sx = (int)(x / scale), sy = (int)(y / scale);
+            const int dx = cx - (int)(pic->left * scale) + x, dy = cy - (int)(pic->top * scale) + y;
+            unsigned char v;
+
+            if (sx >= pic->w || sy >= pic->h || dx < 0 || dy < 0 || dx >= pov_view_w || dy >= pov_view_h)
+            {
+                continue;
+            }
+            v = pic->px[(size_t)sy * pic->w + sx];
+            if (v == 255)
+            {
+                continue;
+            }
+            if (sky_only)
+            {
+                const unsigned char under = I_VideoBuffer[(size_t)dy * pov_stride + dx];
+
+                if (under < POV_SKY_FIRST || under >= POV_SKY_FIRST + POV_SKY_BANDS)
+                {
+                    continue;
+                }
+            }
+            I_VideoBuffer[(size_t)dy * pov_stride + dx] = v;
+        }
+    }
+}
+
+// The flare on the finished 8-bit picture: the sun disc on the sky where the sky shows, sparks and the crackle at the edge.
+static void flare_overlay(void)
+{
+    const unsigned beat = (unsigned)(s_step / POV_FLARE_BEAT);
+    const int pulse = flare_pulse(s_step);
+    const double proj = projection / (double)FRACUNIT;
+    const double unit = pov_view_w / 640.0;
+    const int n_sparks = (s_flare_level * 12 + POV_FLARE_LEVELS - 1) / POV_FLARE_LEVELS;
+    const int n_crackle = (s_flare_level * 40 + POV_FLARE_LEVELS - 1) / POV_FLARE_LEVELS;
+    const unsigned char bright = s_theme_on ? 14 : 4;     // the own colour's t0 (theme_art.I_ROLE), else Doom's near white
+    int k;
+
+    if (s_flare_level <= 0 || !POV_EFFECTS_ON)
+    {
+        return;
+    }
+    if (flare_art())
+    {
+        const double diff = (double)(int32_t)(to_bam(POV_SUN_AZIMUTH) - viewangle) * 360.0 / 4294967296.0;
+
+        if (fabs(diff) < 80.0 && s_flare_level >= 2)
+        {
+            const double rad = diff * M_PI / 180.0;
+            const int cx = centerx - (int)(tan(rad) * proj);
+            const int cy = centery - (int)(tan(POV_SUN_ELEVATION * M_PI / 180.0) / cos(rad) * proj);
+            const double width = 2.0 * tan(POV_SUN_SIZE_DEG * M_PI / 360.0) * proj;
+            const double grow = 0.55 + 0.45 * s_flare_cur / 1000.0;
+
+            flare_draw_pic(&s_sun[pulse], cx, cy, width * grow / s_sun[pulse].w, 1);
+        }
+        for (k = 0; k < n_sparks; k++)
+        {
+            const unsigned h = flare_hash(beat, (unsigned)k);
+            const int x = (int)(h % (unsigned)pov_view_w), y = (int)((h >> 12) % (unsigned)(pov_view_h * 7 / 10));
+
+            flare_draw_pic(&s_spark[(h >> 24) % 3], x, y, unit * (0.7 + (double)((h >> 8) & 7) / 10.0), 0);
+        }
+    }
+    for (k = 0; k < n_crackle; k++)
+    {
+        // a jagged line of 6..22 points running in from one of the four edges
+        const unsigned h = flare_hash(beat ^ 0x5bd1e995u, (unsigned)k);
+        const int edge = (int)(h & 3), len = 6 + (int)((h >> 2) % 17);
+        const int span = (edge < 2) ? pov_view_w : pov_view_h;
+        int along = (int)((h >> 8) % (unsigned)span), depth, drift = 0;
+
+        for (depth = 0; depth < len; depth++)
+        {
+            const unsigned j = flare_hash(h, (unsigned)depth);
+            int x, y;
+
+            drift += (int)(j % 3) - 1;
+            x = edge == 0 ? along + drift : edge == 1 ? along + drift : edge == 2 ? depth : pov_view_w - 1 - depth;
+            y = edge == 0 ? depth : edge == 1 ? pov_view_h - 1 - depth : along + drift;
+            px_put(x, y, bright);
+        }
+    }
+}
+
+// The comet (`comet <id> x0 y0 z0 x1 y1 z1 ms`, `comet <id> end`): the sprites of the theme's MISL A..H (head, fire, smoke, the flash),
+// flown along the line from (x0, y0, z0) to (x1, y1, z1) in `ms`; squares as in `cell` (the centre of the square), z in storeys over the camera's
+// level. The trail is six more sprites behind the head along the line. When the head reaches z = 0 (the level of the camera's floor) it
+// is the impact: the head and the trail are gone and the flash is shown for POV_COMET_FLASH steps. The hole is the `cell` lines'.
+#define POV_COMETS        4
+#define POV_COMET_PIECES  8
+#define POV_COMET_FLASH   14
+#define POV_COMET_FLASH_NEAR 640        // units: nearer than this the flash would fill the picture, it is not shown
+typedef struct
+{
+    int           used;
+    char          name[24];
+    double        p0[3], p1[3];         // units
+    unsigned long start, steps;
+    long          impact;               // the step the head reached the level, -1 not yet
+    int           linked[POV_COMET_PIECES];
+    mobj_t        mo[POV_COMET_PIECES];
+} comet_t;
+static comet_t s_comets[POV_COMETS];
+static int s_comet_art = -1;            // -1 not looked for yet; 0 none; 1 the eight pictures of the theme
+static const int s_comet_back[POV_COMET_PIECES] = { 0, 110, 200, 310, 420, 540, 660, 0 };   // units behind the head; the last is the flash
+
+static int comet_art(void)
+{
+    if (s_comet_art < 0)
+    {
+        s_comet_art = s_theme_on && sprites[SPR_MISL].numframes >= POV_COMET_PIECES;
+    }
+    return s_comet_art;
+}
+
+static void comet_unlink(comet_t *c)
+{
+    int i;
+
+    for (i = 0; i < POV_COMET_PIECES; i++)
+    {
+        if (c->linked[i])
+        {
+            P_UnsetThingPosition(&c->mo[i]);
+            c->linked[i] = 0;
+        }
+    }
+}
+
+static void comet_place(comet_t *c, int piece, double x, double y, double z)
+{
+    mobj_t *mo = &c->mo[piece];
+
+    if (c->linked[piece])
+    {
+        P_UnsetThingPosition(mo);
+    }
+    memset(mo, 0, sizeof(*mo));
+    mo->x = (fixed_t)floor(x * 65536.0 + 0.5);
+    mo->y = (fixed_t)floor(y * 65536.0 + 0.5);
+    mo->z = (fixed_t)floor(z * 65536.0 + 0.5);
+    mo->sprite = SPR_MISL;
+    mo->frame = (piece < 3 || piece == 7 ? FF_FULLBRIGHT : 0) | piece;
+    mo->flags = MF_NOBLOCKMAP;
+    P_SetThingPosition(mo);
+    c->linked[piece] = 1;
+}
+
+static comet_t *comet_find(const char *name, int make)
+{
+    int i, free_slot = -1;
+
+    for (i = 0; i < POV_COMETS; i++)
+    {
+        if (s_comets[i].used && strcmp(s_comets[i].name, name) == 0)
+        {
+            return &s_comets[i];
+        }
+        if (!s_comets[i].used && free_slot < 0)
+        {
+            free_slot = i;
+        }
+    }
+    if (!make || free_slot < 0)
+    {
+        return NULL;
+    }
+    memset(&s_comets[free_slot], 0, sizeof(s_comets[free_slot]));
+    snprintf(s_comets[free_slot].name, sizeof(s_comets[free_slot].name), "%s", name);
+    s_comets[free_slot].used = 1;
+    return &s_comets[free_slot];
+}
+
+static void comet_set(const command_t *c)
+{
+    comet_t *comet;
+    int i;
+
+    if (c->cm[6] == 0)
+    {
+        comet = comet_find(c->name, 0);
+        if (comet != NULL)
+        {
+            comet_unlink(comet);
+            comet->used = 0;
+            s_dirty = 1;
+        }
+        return;
+    }
+    comet = comet_find(c->name, 1);
+    if (comet == NULL)
+    {
+        return;         // all POV_COMETS are flying: another one is not shown
+    }
+    comet_unlink(comet);
+    comet->p0[0] = (c->cm[0] + 0.5) * POV_CELL_SIZE;
+    comet->p0[1] = (c->cm[1] + 0.5) * POV_CELL_SIZE;
+    comet->p0[2] = c->cm[2] * (double)POV_H_RING;
+    comet->p1[0] = (c->cm[3] + 0.5) * POV_CELL_SIZE;
+    comet->p1[1] = (c->cm[4] + 0.5) * POV_CELL_SIZE;
+    comet->p1[2] = c->cm[5] * (double)POV_H_RING;
+    comet->start = s_step;
+    comet->steps = (unsigned long)POV_MS_STEPS((unsigned long)c->cm[6]);
+    if (comet->steps < 1)
+    {
+        comet->steps = 1;
+    }
+    comet->impact = -1;
+    for (i = 0; i < 2; i++)
+    {
+        comet->p0[i] += POV_ORIGIN;
+        comet->p1[i] += POV_ORIGIN;
+    }
+    s_dirty = 1;
+}
+
+// Where the head is at a step, and the way along the line (0..1).
+static double comet_at(const comet_t *c, unsigned long step, double *at)
+{
+    double f = (double)(step - c->start) / (double)c->steps;
+    int i;
+
+    f = f < 0 ? 0 : f > 1 ? 1 : f;
+    for (i = 0; i < 3; i++)
+    {
+        at[i] = c->p0[i] + (c->p1[i] - c->p0[i]) * f;
+    }
+    return f;
+}
+
+static void comet_update(void)
+{
+    int k, i;
+
+    for (k = 0; k < POV_COMETS; k++)
+    {
+        comet_t *c = &s_comets[k];
+        double head[3], dir[3], len;
+        unsigned long now;
+
+        if (!c->used)
+        {
+            continue;
+        }
+        now = s_step;
+        comet_at(c, now, head);
+        if (c->impact < 0 && head[2] <= 0.0 && c->p0[2] > 0.0)
+        {
+            c->impact = (long)now;
+        }
+        for (i = 0; i < 3; i++)
+        {
+            dir[i] = c->p1[i] - c->p0[i];
+        }
+        len = sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+        if (len < 1.0)
+        {
+            len = 1.0;
+        }
+        comet_unlink(c);
+        if (!comet_art())
+        {
+            continue;
+        }
+        if (c->impact < 0)
+        {
+            for (i = 0; i < POV_COMET_PIECES - 1; i++)
+            {
+                comet_place(c, i, head[0] - dir[0] / len * s_comet_back[i], head[1] - dir[1] / len * s_comet_back[i],
+                            head[2] - dir[2] / len * s_comet_back[i]);
+            }
+        }
+        else if ((long)now - c->impact < POV_COMET_FLASH)
+        {
+            const double dx = head[0] - viewx / (double)FRACUNIT, dy = head[1] - viewy / (double)FRACUNIT;
+
+            if (sqrt(dx * dx + dy * dy) >= POV_COMET_FLASH_NEAR)
+            {
+                comet_place(c, 7, head[0], head[1], 0.0);
+            }
+        }
+    }
+}
+
+// Is a picture due because of the flare or a comet (live mode)?
+static int effects_changed(void)
+{
+    int k;
+
+    if (s_flare_cur != s_flare_target || (s_flare_level > 0 && flare_pulse(s_step) != flare_pulse(s_drawn_step_effects)))
+    {
+        return 1;
+    }
+    for (k = 0; k < POV_COMETS; k++)
+    {
+        if (s_comets[k].used)
+        {
+            return 1;
+        }
+    }
+    return s_plague_n > 0 && (int)(s_step / POV_PLAGUE_BEAT) != (int)(s_drawn_step_effects / POV_PLAGUE_BEAT);
+}
+
+// The clock of the effects at each frame: the flare's ramp, the plague's creeping, the comets.
+static void effects_update(void)
+{
+    if (!POV_EFFECTS_ON)
+    {
+        return;
+    }
+    flare_update();
+    if (s_plague_n > 0 && (int)((s_step / POV_PLAGUE_BEAT) % 3) != s_plague_phase)
+    {
+        int i;
+
+        s_plague_phase = (int)((s_step / POV_PLAGUE_BEAT) % 3);
+        for (i = 0; i < POVC_CELLS; i++)
+        {
+            if (s_plague[i])
+            {
+                set_look(i, s_look_of[i]);
+            }
+        }
+    }
+    comet_update();
+    s_drawn_step_effects = s_step;
+}
+
 // The colours of the time of day (a theme with a sky): set the palette again.
 static void sky_palette(void)
 {
     unsigned char pal[768];
 
     POV_SkyPalette(POV_SkyMinute(), pal);
-    I_SetPalette(pal);
+    pal_set(pal);
 }
+
 
 static void apply(const command_t *c)
 {
@@ -2858,6 +3474,30 @@ static void apply(const command_t *c)
             POV_SkySetCloudBase(c->a * 1000.0);
             s_dirty = 1;
         }
+        break;
+    case OP_PLAGUE:
+    {
+        const int cell = c->b * POVC_GRID + c->a;
+
+        if (s_plague[cell] != c->kind)
+        {
+            s_plague_n += (c->kind != 0) - (s_plague[cell] != 0);
+            if (s_plague[cell] == 0 && s_plague_n == 1)
+            {
+                s_plague_phase = (int)((s_step / POV_PLAGUE_BEAT) % 3);
+            }
+            s_plague[cell] = (unsigned char)c->kind;
+            set_look(cell, s_look_of[cell]);
+            s_dirty = 1;
+        }
+        break;
+    }
+    case OP_FLARE:
+        s_flare_target = c->a;
+        s_dirty = 1;
+        break;
+    case OP_COMET:
+        comet_set(c);
         break;
     case OP_SHAFT:
         shaft_line(c->b * POVC_GRID + c->a, c->w[0]);
@@ -3760,7 +4400,7 @@ static void init_world(void)
     }
     else
     {
-        I_SetPalette(W_CacheLumpName("PLAYPAL", PU_CACHE));
+        pal_set(W_CacheLumpName("PLAYPAL", PU_CACHE));
     }
     s_live_t0 = I_GetTimeMS();
     s_dirty = 1;        // live mode: the first picture is drawn without waiting for a line
@@ -4246,6 +4886,7 @@ static void render_frame(void)
     rise_update();
     gate_update();
     field_update();
+    effects_update();
     if (s_trace)
     {
         int c;
@@ -4311,6 +4952,10 @@ static void render_frame(void)
         outline_pass();
     }
     overlay_apply();
+    if (POV_EFFECTS_ON)
+    {
+        flare_overlay();
+    }
     hud_prepare();
     s_dirty = 0;
     // blocking: the window's snap ends with the first frame (a `next` ends a picture); live it ends in the
@@ -4372,6 +5017,10 @@ void POV_ControlTick(void)
     if (s_live && s_step != s_drawn_step && things_changed())
     {
         s_dirty = 1;        // a wing beat, a swing or a landing: only when the picture would differ
+    }
+    if (POV_EFFECTS_ON && s_live && s_step != s_drawn_step && effects_changed())
+    {
+        s_dirty = 1;        // the flare ramps or pulses, a comet flies, the plague creeps
     }
     if (s_live && s_step != s_drawn_step && field_update())
     {

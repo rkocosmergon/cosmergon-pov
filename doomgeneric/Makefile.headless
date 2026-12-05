@@ -63,6 +63,15 @@ OUTPUT:=$(OUTPUT)-nohud
 CAPS:=$(CAPS)-nohud
 endif
 
+# make -f Makefile.headless NO_EFFECTS=1 builds a program without the plague, the flare and the comet (`plague`, `flare` and `comet` lines are
+# unknown lines; the three words are not in its capabilities; own build directory and binary).
+ifeq ($(NO_EFFECTS),1)
+CFLAGS+=-DPOV_NO_EFFECTS
+OBJDIR:=$(OBJDIR)-noeffects
+OUTPUT:=$(OUTPUT)-noeffects
+CAPS:=$(CAPS)-noeffects
+endif
+
 include pov_sources.mk
 SRC_DOOM = $(POV_CORE) doomgeneric_headless.o
 OBJS += $(addprefix $(OBJDIR)/, $(SRC_DOOM))
@@ -73,7 +82,7 @@ all: $(OUTPUT) $(CAPS)
 
 clean:
 	rm -rf $(OBJDIR)
-	rm -f $(OUTPUT) capabilities capabilities-nofight capabilities-nofall capabilities-nohud
+	rm -f $(OUTPUT) capabilities capabilities-nofight capabilities-nofall capabilities-nohud capabilities-noeffects
 
 # The words of the control lines this build accepts, next to the program: a bridge sends a newer line only
 # when its word is listed (COSMERGON.md, "Capabilities"). tests/test_kinds.py holds the file and the code together.
@@ -129,3 +138,7 @@ $(OBJDIR)/%.o: %.c
 
 print:
 	@echo OBJS: $(OBJS)
+
+capabilities-noeffects: pov_capabilities.txt
+	@echo [Writing $@]
+	$(VB)grep -v -e '^plague$$' -e '^flare$$' -e '^comet$$' pov_capabilities.txt > $@

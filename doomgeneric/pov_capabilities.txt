@@ -16,3 +16,6 @@ fight
 fall
 hud
 hudtext
+plague
+flare
+comet

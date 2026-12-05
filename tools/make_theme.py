@@ -564,6 +564,15 @@ def surfaces() -> dict:
                   for i in range(art.N)]
         tex[BREAK_NAMES[1]] = rows_y
         tex[BREAK_NAMES[0]] = [bytearray(to_x.get(v2, v2) for v2 in r) for r in rows_y]
+    # the grey plague (cos20 #923, COSMERGON.md "Effects"): three creeping phases of a floor and of a wall face (texture PLX/PLY, flat PLF)
+    ids = I_ROLE["tower"]
+    to_x = {ids["y0"]: ids["x0"], ids["y1"]: ids["x1"]}
+    for phase in range(3):
+        side, _l, _t = figures.read_template(surface_template("plague_cell-p%d" % phase))
+        tex["PLY%d" % phase] = [bytearray(r) for r in side]
+        tex["PLX%d" % phase] = [bytearray(to_x.get(v, v) for v in r) for r in side]
+        top, _l, _t = figures.read_template(surface_template("plague_floor-p%d" % phase))
+        flats["PLF%d" % phase] = b"".join(bytes(r) for r in top)
     flat_ids = {"cell": "cell", "own": "own", "wall": "wall", "tower": "tower"}
     for kind, (letter, styles, _slots) in TOP_STYLES.items():
         ids = I_ROLE[flat_ids[kind]]
@@ -762,8 +771,34 @@ def build_theme(name: str, fog: float | None = None, clouds=None) -> list[tuple[
         lumps.append((flat, data))
     lumps.append(("F_SKY1", bytes([SKY_FIRST]) * 4096))
     lumps.append(("F_END", b""))
-    lumps += figures.sprite_lumps()          # the figures of the thing kinds: the theme's sprite range replaces the IWAD's
+    sprites = figures.sprite_lumps()          # the figures of the thing kinds: the theme's sprite range replaces the IWAD's
+    lumps += sprites[:-1] + effect_sprites() + sprites[-1:]
+    lumps += effect_pictures()
     return lumps
+
+
+EFFECTS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "effects")
+COMET_SPRITE = "MISL"      # the comet's pieces: frames A..H (head, fire l/s, light smoke l/s, dark smoke l/s, flash), centre origin
+COMET_FRAME_NAMES = ("head", "fire_l", "fire_s", "smoke_hell_l", "smoke_hell_s", "smoke_dunkel_l", "smoke_dunkel_s", "flash")
+
+
+def effect_sprites() -> list[tuple[str, bytes]]:
+    """The comet's eight pictures as the sprite MISL A..H (cos20 #923, "Effects")."""
+    out = []
+    for i, name in enumerate(COMET_FRAME_NAMES):
+        grid, left, top = figures.read_template(os.path.join(EFFECTS_DIR, "comet-%s.png" % name))
+        out.append(("%s%s0" % (COMET_SPRITE, chr(ord("A") + i)), figures.patch_lump(grid, left, top)))
+    return out
+
+
+def effect_pictures() -> list[tuple[str, bytes]]:
+    """The sun disc in three pulse phases (POVSUN0..2) and three sparks (POVSPK0..2) as picture lumps; the program draws them on the sky."""
+    out = []
+    for phase in range(3):
+        for lump, name in (("POVSUN%d" % phase, "sun-p%d" % phase), ("POVSPK%d" % phase, "spark-%d" % phase)):
+            grid, left, top = figures.read_template(os.path.join(EFFECTS_DIR, name + ".png"))
+            out.append((lump, figures.patch_lump(grid, left, top)))
+    return out
 
 
 def wad_bytes(lumps: list[tuple[str, bytes]]) -> bytes:

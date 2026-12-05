@@ -147,7 +147,7 @@ static const struct
 } s_thing_kind[] = {
     { "marauder", SPR_TROO, 0,  0, MOTION_WALKER },
     { "loot",     SPR_BPAK, 0,  0, MOTION_NONE },
-    { "monster",  SPR_BOSS, 0,  0, MOTION_NONE },
+    { "monster",  SPR_BOSS, 0,  0, MOTION_WALKER },
     { "bird",     SPR_HEAD, 0, 40, MOTION_FLIER },
     { "corpse",   SPR_POL5, 0,  0, MOTION_NONE },
     { "bomb",      SPR_BAR1, 0,  0, MOTION_NONE },
@@ -268,7 +268,11 @@ enum { LOOK_GLIDE = 0, LOOK_UP = 1, LOOK_DOWN = 2, LOOK_PERCHED = 3, LOOKS = 4 }
 // K..N (a theme with the strip of fourteen) are the four pictures of its dying: from standing (K) to lying (N); the corpse (POL5) follows N.
 enum { WALK_LOOKS = 6, LOOK_WALK0 = 1, LOOK_FIRE = 7, LOOK_HIT = 8, LOOK_FALL = 9, MARAUDER_LOOKS = 10, LOOK_ATTACK = 4, BIRD_LOOKS = 5,
        LOOK_DIE0 = 10, DIE_LOOKS = 4, MARAUDER_DIE_LOOKS = 14 };
-enum { KIND_MARAUDER = 0, KIND_CORPSE = 4 };   // the indices in s_thing_kind
+// The monster's looks (a theme with the strip of twelve brings all; with one look it shows no motion): A idle, B..E the walking cycle
+// (4 pictures), F..H its attack (wind up, thrust, back; spread over the pose after `shot`), I..L its dying (sag, tip, fall, lying).
+enum { MONSTER_LOOKS = 12, MONSTER_WALK_LOOKS = 4, LOOK_M_ATTACK0 = 5, M_ATTACK_LOOKS = 3, LOOK_M_DIE0 = 8 };
+enum { KIND_MARAUDER = 0, KIND_MONSTER = 2, KIND_CORPSE = 4 };   // the indices in s_thing_kind
+#define POV_MONSTER_BEAT_STEPS 8        // one picture of the monster's walking cycle: 8 steps (229 ms), the cycle of four 0.91 s
 #define POV_DIE_STEPS       POV_MS_STEPS(120)   // one picture of the dying (and of the rising: the same four backwards)
 enum { POSE_NONE = 0, POSE_SHOT, POSE_HIT };
 #define POV_WALK_BEAT_STEPS 5           // one picture of the walking cycle: 5 steps (143 ms), the cycle of six 0.86 s
@@ -302,7 +306,8 @@ typedef struct
     fixed_t       z_from, z_to;         // the height of the feet over the floor (`thing` z): the glide from z_from at z_t0 to z_to
     unsigned long z_t0;
     unsigned long fall_until;           // the fall look is shown while the step is below this
-    int           die_dir;              // +1 a marauder that fell (its kind is `corpse`, its sprite still the marauder's), -1 a corpse that rises, 0 none
+    int           die_kind;             // the kind that dies or rises here (KIND_MARAUDER, KIND_MONSTER)
+    int           die_dir;              // +1 a marauder or monster that fell (its kind is `corpse`, its sprite still the marauder's), -1 a corpse that rises, 0 none
     long          die_t0;               // (signed: a running animation taken over can start before step 0) the step of the first picture of the dying (or the rising)
     angle_t       die_angle;            // the way it faced when it fell
     fixed_t       shown_z;
@@ -1653,12 +1658,26 @@ void POV_ControlHudOverlay(uint32_t *buf, int w, int h)
     }
 }
 
-// The look (LOOK_DIE0..) of a dying or rising marauder at `step`, or -1 when none runs (no animation, finished, or a theme without the four pictures).
+// The first look of the dying pictures of a kind that has them (the marauder and the monster), else -1.
+static int die_base(int kind)
+{
+    return kind == KIND_MARAUDER ? LOOK_DIE0 : kind == KIND_MONSTER ? LOOK_M_DIE0 : -1;
+}
+
+// Whether the theme's strip of a kind has its four dying pictures.
+static int die_has(int kind)
+{
+    const int need = kind == KIND_MARAUDER ? MARAUDER_DIE_LOOKS : kind == KIND_MONSTER ? MONSTER_LOOKS : -1;
+
+    return need > 0 && s_theme_on && sprites[s_thing_kind[kind].sprite].numframes >= need;
+}
+
+// The look (die_base(), the four) of a dying or rising marauder or monster at `step`, or -1 when none runs (no animation, finished, or a theme without the four pictures).
 static int die_look(const pov_thing_t *t, unsigned long step)
 {
     long n;
 
-    if (!POV_FIGHT_ON || t->die_dir == 0 || !s_theme_on || sprites[s_thing_kind[KIND_MARAUDER].sprite].numframes < MARAUDER_DIE_LOOKS)
+    if (!POV_FIGHT_ON || t->die_dir == 0 || !die_has(t->die_kind))
     {
         return -1;
     }
@@ -1667,7 +1686,7 @@ static int die_look(const pov_thing_t *t, unsigned long step)
     {
         return -1;
     }
-    return LOOK_DIE0 + (t->die_dir > 0 ? (int)n : DIE_LOOKS - 1 - (int)n);
+    return die_base(t->die_kind) + (t->die_dir > 0 ? (int)n : DIE_LOOKS - 1 - (int)n);
 }
 
 // The frame of a kind's sprite and the height over its floor that a thing shows at `step`. A flier perched is on the floor;
@@ -1681,7 +1700,7 @@ static void thing_look(const pov_thing_t *t, unsigned long step, int *look, int 
     if (die_look(t, step) >= 0)
     {
         *look = die_look(t, step);
-        *lift = s_thing_kind[KIND_MARAUDER].lift;
+        *lift = s_thing_kind[t->die_kind].lift;
     }
     else if (s_thing_kind[kind].motion == MOTION_FLIER)
     {
@@ -1706,7 +1725,24 @@ static void thing_look(const pov_thing_t *t, unsigned long step, int *look, int 
             *look = LOOK_ATTACK;
         }
     }
-    else if ((POV_FIGHT_ON || POV_FALL_ON) && s_theme_on && s_thing_kind[kind].motion == MOTION_WALKER && sprites[s_thing_kind[kind].sprite].numframes >= MARAUDER_LOOKS)
+    else if (s_thing_kind[kind].motion == MOTION_WALKER && s_theme_on && POV_FIGHT_ON && kind == KIND_MONSTER
+             && sprites[s_thing_kind[kind].sprite].numframes >= MONSTER_LOOKS)
+    {
+        // the monster: no fall look, no hit look (a `hit` leaves it walking or standing); its attack runs through three pictures
+        if (step < t->pose_until && t->pose == POSE_SHOT)
+        {
+            const long left = (long)(t->pose_until - step);      // POV_FIRE_STEPS .. 1
+            const long done = left > POV_FIRE_STEPS ? 0 : POV_FIRE_STEPS - left;
+
+            *look = LOOK_M_ATTACK0 + (int)(done * M_ATTACK_LOOKS / POV_FIRE_STEPS);
+        }
+        else if (step - t->moved_step < POV_WALK_HOLD_STEPS)
+        {
+            *look = LOOK_WALK0 + (int)(((step + t->seed * 3u) / POV_MONSTER_BEAT_STEPS) % MONSTER_WALK_LOOKS);
+        }
+    }
+    else if ((POV_FIGHT_ON || POV_FALL_ON) && s_theme_on && s_thing_kind[kind].motion == MOTION_WALKER && kind != KIND_MONSTER
+             && sprites[s_thing_kind[kind].sprite].numframes >= MARAUDER_LOOKS)
     {
         if (POV_FALL_ON && step < t->fall_until)
         {
@@ -1730,18 +1766,20 @@ static void thing_place(int id, int kind, fixed_t x, fixed_t y, angle_t angle, i
     int die_dir = t->used && t->kind == kind ? t->die_dir : 0;    // an animation runs on while lines of the same kind come
     long die_t0 = t->die_t0;
     angle_t die_angle = t->die_angle;
+    int die_kind = t->die_kind;
+    const int dier = t->kind == KIND_CORPSE ? kind : t->kind;      // the kind that falls (it was this) or rises (it is this now)
 
-    if (POV_FIGHT_ON && t->used && s_theme_on && sprites[s_thing_kind[KIND_MARAUDER].sprite].numframes >= MARAUDER_DIE_LOOKS
-        && ((t->kind == KIND_MARAUDER && kind == KIND_CORPSE) || (t->kind == KIND_CORPSE && kind == KIND_MARAUDER)))
+    if (POV_FIGHT_ON && t->used && (t->kind == KIND_CORPSE) != (kind == KIND_CORPSE) && die_has(dier))
     {
-        // a marauder falls (the same id is a corpse now) or a corpse rises: the four pictures, from where a running one stands in them
-        const int now_look = die_look(t, fight_now());
+        // a marauder or monster falls (the same id is a corpse now) or a corpse rises: the four pictures, from where a running one stands in them
+        const int now_look = die_kind == dier ? die_look(t, fight_now()) : -1;
         int done = 0;      // pictures of the new direction that are already behind it
 
         die_dir = kind == KIND_CORPSE ? 1 : -1;
+        die_kind = dier;
         if (now_look >= 0)
         {
-            done = die_dir > 0 ? now_look - LOOK_DIE0 : LOOK_DIE0 + DIE_LOOKS - 1 - now_look;
+            done = die_dir > 0 ? now_look - die_base(dier) : die_base(dier) + DIE_LOOKS - 1 - now_look;
         }
         die_t0 = (long)fight_now() - (long)done * POV_DIE_STEPS;
         die_angle = t->mo.angle;
@@ -1787,6 +1825,7 @@ static void thing_place(int id, int kind, fixed_t x, fixed_t y, angle_t angle, i
     t->mo.y = y;
     t->mo.angle = die_dir > 0 ? die_angle : angle;      // it falls the way it faced
     t->die_dir = die_dir;
+    t->die_kind = die_kind;
     t->die_t0 = die_t0;
     t->die_angle = die_angle;
     t->kind = kind;
@@ -1892,8 +1931,8 @@ static void commit(void)
             t->mo.frame = s_thing_kind[t->kind].frame + look;
             if (t->die_dir != 0)
             {
-                // a falling marauder is still drawn with the marauder's sprite; when its pictures are over, the corpse (or the marauder) stands
-                t->mo.sprite = look >= LOOK_DIE0 ? s_thing_kind[KIND_MARAUDER].sprite : s_thing_kind[t->kind].sprite;
+                // a falling marauder or monster is still drawn with its own sprite; when its pictures are over, the corpse (or it) stands
+                t->mo.sprite = look >= die_base(t->die_kind) && die_look(t, s_step) >= 0 ? s_thing_kind[t->die_kind].sprite : s_thing_kind[t->kind].sprite;
                 if (die_look(t, s_step) < 0)
                 {
                     t->die_dir = 0;

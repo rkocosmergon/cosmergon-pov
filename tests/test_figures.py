@@ -35,7 +35,7 @@ SCALE = 320 / 384
 # the indices a figure may use: the navy, and the tops and the y side of each role (the x keys haze earlier than a
 # sprite's light does, the ground and the sky are not for a figure)
 ALLOWED = {art.I_OUTLINE} | {art.I_ROLE[r][k] for r in art.ROLES for k in ("t0", "t1", "y0", "y1")}
-EXPECTED_NAMES = sorted(["TROO%s%d" % (letter, n) for letter in "ABCDEFGHIJKLMN" for n in range(1, 9)] + ["BOSSA%d" % n for n in range(1, 9)]
+EXPECTED_NAMES = sorted(["TROO%s%d" % (letter, n) for letter in "ABCDEFGHIJKLMN" for n in range(1, 9)] + ["BOSS%s%d" % (letter, n) for letter in "ABCDEFGHIJKL" for n in range(1, 9)]
                         + ["HEAD%s%d" % (letter, n) for letter in "ABCDE" for n in range(1, 9)] + ["POL5A0", "BPAKA0"]
                         + ["PUFFA0", "PUFFB0", "PUFFC0"]
                         + ["BAR1A0", "FCANA0", "SMITA0"])      # the deployables: bomb, mega bomb, mine, one look from every side
@@ -120,9 +120,9 @@ class Templates(unittest.TestCase):
         for path in paths:
             self.assertTrue(os.path.exists(path), path)
             size = os.path.getsize(path)
-            self.assertLess(size, 3072, path)       # the marauder's strip has fourteen looks
+            self.assertLess(size, 12288 if "monster" in path else 3072, path)       # the marauder's strip has fourteen looks, the monster's twelve (larger, dark figure)
             total += size
-        self.assertLess(total, 50000)
+        self.assertLess(total, 140000)
         self.assertEqual(sorted(os.listdir(figures.FIGURES_DIR)), sorted(os.path.basename(p) for p in paths), "no stray file")
 
     def test_templates_are_wellformed_and_use_only_the_allowed_indices(self):
@@ -143,7 +143,7 @@ class Templates(unittest.TestCase):
                 grid, _left, top = figures.read_template(path)
                 height[kind] = (len(grid), len(grid[0]), top)
         self.assertTrue(100 <= height["monster"][0] <= 124, height)              # 3.1 .. 3.9 m
-        self.assertTrue(72 <= height["monster"][1] <= 96, height)                # 2.3 .. 3.0 m wide
+        self.assertTrue(96 <= height["monster"][1] <= 128, height)               # 3.0 .. 4.0 m wide: a crab on four legs, its legs splayed
         self.assertTrue(56 <= height["marauder"][0] <= 70, height)               # 1.75 .. 2.2 m
         self.assertTrue(height["monster"][0] > height["marauder"][0] * 1.6, height)
         self.assertLess(height["bird"][0], 50)
@@ -163,19 +163,20 @@ class Templates(unittest.TestCase):
             self.assertLess(mean("monster", theme), mean("marauder", theme) - 8, theme)
             self.assertLess(mean("monster", theme), mean("bird", theme) - 15, theme)
 
-    def test_eyes_and_mouth_stand_out_in_every_theme(self):
-        # eyes and teeth in the `own` tone, the mouth and the body in the navy: the contrast must hold in all themes, which
-        # differ (yellow, orange); the limbs are the tower's y1
+    def test_the_core_stands_out_in_every_theme(self):
+        # the core: calm in the tones of `wall`, hot (the attack's opened mouth) in the `own` tone; the body in the navy and the
+        # tower's tones: the contrast must hold in all themes, which differ (yellow, orange)
         for theme in THEMES:
             pal = make_theme.build_palette(dict(make_theme.THEMES[theme]))
             bright = luminance(pal[art.I_ROLE["own"]["t0"]])
             self.assertGreater(bright - luminance(pal[art.I_OUTLINE]), 90, theme)
             self.assertGreater(bright - luminance(pal[art.I_ROLE["tower"]["y1"]]), 45, theme)
             self.assertGreater(bright - luminance(pal[art.I_ROLE["tower"]["t1"]]), 15, theme)
-        grid = figures.read_template(os.path.join(figures.FIGURES_DIR, figures.template_name("monster", 0)))[0]
-        used = {v for line in grid for v in line if v is not None}
-        self.assertIn(art.I_ROLE["own"]["t0"], used, "eyes")
-        self.assertIn(art.I_OUTLINE, used)
+        looks = figures.read_frames(os.path.join(figures.FIGURES_DIR, figures.template_name("monster", 0)))
+        used = [{v for line in grid for v in line if v is not None} for grid, _l, _t in looks]
+        self.assertIn(art.I_ROLE["wall"]["t0"], used[0], "the calm core")
+        self.assertIn(art.I_ROLE["own"]["t0"], used[6], "the hot core in the thrust of the attack")
+        self.assertIn(art.I_OUTLINE, used[0])
 
     def test_a_template_of_a_direction_differs_from_every_other(self):
         for kind in ("marauder", "monster", "bird"):
@@ -242,6 +243,34 @@ class Strips(unittest.TestCase):
                 self.assertEqual(lumps["HEAD%s%d" % (letter, n)], figures.patch_lump(grid, left, top), (letter, n))
 
 
+class MonsterLooks(unittest.TestCase):
+    """The monster has twelve looks a direction in one strip (cos20 #941): A idle, B..E walk, F..H attack, I..L dying."""
+
+    def test_every_direction_has_twelve_different_looks_standing_on_the_floor(self):
+        for direction in range(8):
+            looks = figures.read_frames(os.path.join(figures.FIGURES_DIR, figures.template_name("monster", direction)))
+            self.assertEqual(len(looks), 12, direction)
+            self.assertEqual(len({(tuple(map(tuple, g)), left, top) for g, left, top in looks}), 12, direction)
+            for look, (grid, _left, top) in enumerate(looks[:8]):
+                self.assertLessEqual(abs(len(grid) - top), 3, "the feet at the origin (a look of standing or walking): %d" % look)
+
+    def test_the_dying_ends_low_and_the_first_look_stands_tall(self):
+        for direction in range(8):
+            looks = figures.read_frames(os.path.join(figures.FIGURES_DIR, figures.template_name("monster", direction)))
+            self.assertGreater(len(looks[0][0]), 90, direction)
+            self.assertLess(len(looks[11][0]), len(looks[0][0]) * 0.55, "lying (look L) is under about half the standing height: %d" % direction)
+            heights = [len(looks[k][0]) for k in range(8, 12)]
+            self.assertEqual(heights, sorted(heights, reverse=True), "sag, tip, fall, lie: never higher than the one before (%d)" % direction)
+
+    def test_the_lumps_carry_all_twelve_looks_of_every_rotation(self):
+        lumps = dict(make_theme.build_theme("wueste"))
+        for look, letter in enumerate("ABCDEFGHIJKL"):
+            for n in range(1, 9):
+                direction = (-(n - 1)) % 8
+                grid, left, top = figures.read_frames(os.path.join(figures.FIGURES_DIR, figures.template_name("monster", direction)))[look]
+                self.assertEqual(lumps["BOSS%s%d" % (letter, n)], figures.patch_lump(grid, left, top), (letter, n))
+
+
 class Lumps(unittest.TestCase):
     def test_each_theme_brings_the_sprites_inside_its_own_range(self):
         for theme in THEMES:
@@ -260,7 +289,7 @@ class Lumps(unittest.TestCase):
                 checked += 1
                 width, height, _left, top, columns = parse_patch(data)
                 small = name.startswith("PUFF")        # the flash and the point of a shot: 2 x 2 and 1 x 1 units
-                self.assertTrue(small or (8 <= width <= 128 and 8 <= height <= 128), name)
+                self.assertTrue(small or (8 <= width <= (160 if name.startswith("BOSS") else 128) and 8 <= height <= 128), name)    # the monster on four legs is up to 4.4 m wide
                 self.assertEqual(len(columns), width)
                 values = {v for posts in columns for _f, run in posts for v in run}
                 self.assertLessEqual(values, ALLOWED, name)
@@ -292,7 +321,7 @@ class Lumps(unittest.TestCase):
         self.assertEqual(sprites("wueste"), sprites("gelbestadt"))
 
 
-def synthetic_render(path, shift=0):
+def synthetic_render(path, shift=0, body=(44, 33, 65)):
     """A 160 x 160 RGBA picture: a body in one source colour with a line round it, the feet 16 points above the bottom."""
     width = height = 160
     rows = []
@@ -302,7 +331,7 @@ def synthetic_render(path, shift=0):
             inside = 50 + shift <= x < 110 + shift and 30 <= y < 144
             edge = inside and (x in (50 + shift, 109 + shift) or y in (30, 143))
             if inside:
-                row[x * 4:x * 4 + 4] = bytes((90, 103, 122, 255)) if edge else bytes((44, 33, 65, 255))
+                row[x * 4:x * 4 + 4] = bytes((90, 103, 122, 255)) if edge else bytes((*body, 255))
         rows.append(b"\0" + bytes(row))
     raw = b"".join(rows)
 
@@ -321,7 +350,8 @@ class Making(unittest.TestCase):
                 os.makedirs(os.path.join(pictures, folder))
                 for one in pattern if isinstance(pattern, tuple) else (pattern,):
                     for direction in range(8):
-                        synthetic_render(os.path.join(pictures, folder, one % direction if "%d" in one else one), shift)
+                        synthetic_render(os.path.join(pictures, folder, one % direction if "%d" in one else one), shift,
+                                         (60, 63, 61) if kind == "monster" else (44, 33, 65))
             return make_figures.make_templates(pictures, out)
 
     def test_the_templates_are_made_the_same_every_time_and_follow_the_picture(self):
@@ -361,10 +391,10 @@ class Engine(unittest.TestCase):
                 grid, _left, _top = figures.read_template(os.path.join(figures.FIGURES_DIR, figures.template_name(kind, 0)))
                 self.assertAlmostEqual(b[kind][3] - b[kind][1] + 1, len(grid) * SCALE, delta=6, msg=(theme, kind, "height"))        # + the outline round it
                 self.assertAlmostEqual(b[kind][2] - b[kind][0] + 1, len(grid[0]) * SCALE, delta=6, msg=(theme, kind, "width"))
-                self.assertAlmostEqual((b[kind][0] + b[kind][2]) / 2, tc.W / 2, delta=3, msg=(theme, kind, "in the middle"))
+                self.assertAlmostEqual((b[kind][0] + b[kind][2]) / 2, tc.W / 2, delta=6 if kind == "monster" else 3, msg=(theme, kind, "in the middle"))   # its mass leans to one side
             self.assertLessEqual(abs(b["monster"][3] - b["marauder"][3]), 3, "both stand on the floor: " + theme)
             self.assertLessEqual(abs(b["loot"][3] - b["marauder"][3]), 8, theme)
-            self.assertGreater(b["monster"][3] - b["monster"][1], 1.6 * (b["marauder"][3] - b["marauder"][1]), theme)
+            self.assertGreater(b["monster"][3] - b["monster"][1], 1.4 * (b["marauder"][3] - b["marauder"][1]), theme)    # a crab, not a giant: about 1.5 times
             self.assertLess(b["corpse"][3] - b["corpse"][1], (b["marauder"][3] - b["marauder"][1]) // 3, "it lies: " + theme)
 
     def test_the_bird_floats_over_the_floor_and_under_the_top_of_a_cell(self):
@@ -389,7 +419,7 @@ class Engine(unittest.TestCase):
                     got = box(frame, base)
                     grid = figures.read_template(os.path.join(figures.FIGURES_DIR, figures.template_name(kind, (-(angle - 180) // 45) % 8)))[0]
                     self.assertAlmostEqual(got[3] - got[1] + 1, len(grid) * SCALE, delta=6, msg=(kind, angle))
-                    self.assertAlmostEqual(got[2] - got[0] + 1, len(grid[0]) * SCALE, delta=6, msg=(kind, angle))
+                    self.assertAlmostEqual(got[2] - got[0] + 1, len(grid[0]) * SCALE, delta=10 if kind == "monster" else 6, msg=(kind, angle))
 
     def test_a_corpse_and_a_loot_do_not_turn(self):
         a = frame_of(thing("corpse", 0) + "next\n", "wueste")

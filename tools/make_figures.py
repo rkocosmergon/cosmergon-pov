@@ -53,11 +53,11 @@ DARK = {(39, 45, 57): ("tower", "y1"), (39, 39, 51): ("tower", "y1"), (45, 33, 3
         (165, 129, 51): ("own", "t1"), (159, 123, 39): ("own", "t1"), (135, 105, 45): ("own", "t1")}
 LOOT = {(87, 93, 105): ("cell", "t0"), (57, 57, 63): ("cell", "y1"), (111, 117, 129): ("cell", "t0"),
         (69, 75, 87): ("cell", "y0"), (153, 63, 63): ("wall", "t0"), (123, 87, 99): ("wall", "t1")}
-# the monster: the body in the darkest tone of the layout (the navy of the lines), limbs and armour in the tower's tops, the
-# mouth in the navy with teeth, eyes and spores in the tone of `own` (bright in every theme)
-MONSTER = {(44, 33, 65): "navy", (22, 16, 33): "navy", (77, 60, 100): ("tower", "y1"), (38, 30, 50): ("tower", "y1"),
-           (114, 97, 138): ("tower", "y0"), (57, 48, 69): ("tower", "y0"), (149, 44, 36): "navy", (75, 22, 18): "navy",
-           (255, 206, 63): ("own", "t0"), (249, 243, 137): ("own", "t0"), (174, 164, 146): ("own", "t0")}
+# the monster (the cluster of prisms with a glowing core, cos20 #941): the darkest tone of the render is the navy of the lines (a
+# filled dark silhouette), the purple and the olive prisms the tower's y1 and y0; the core in the tones of `wall` (calm) and of
+# `own` (hot, in the attack's opened mouth)
+MONSTER = {(60, 63, 61): "navy", (82, 66, 77): ("tower", "y1"), (77, 80, 71): ("tower", "y0"),
+           (255, 149, 80): ("own", "t0"), (206, 75, 48): ("wall", "t0"), (159, 18, 8): ("wall", "y1")}
 BIRD = {(41, 39, 59): ("tower", "y1"), (77, 69, 104): ("tower", "y0"), (124, 115, 144): ("tower", "t0"),
         (183, 162, 61): ("own", "t0"), (174, 137, 47): ("wall", "t0"), (93, 87, 86): ("tower", "y0"),
         (255, 237, 160): ("own", "t0")}
@@ -68,13 +68,14 @@ BOMB = {(84, 84, 102): ("tower", "y0"), (87, 89, 102): ("tower", "y0"), (60, 66,
         (108, 108, 120): ("tower", "t0"), (96, 102, 114): ("tower", "t0"), (162, 102, 66): ("wall", "t0"),
         (150, 102, 78): ("wall", "t0"), (156, 102, 72): ("wall", "t0"), (132, 102, 96): ("wall", "t1")}
 # kind -> (picture name pattern, table); directions 0..7 where the pattern has %d. A tuple of patterns: one look each, in the
-# order of the frames (the bird: glide, wings up, wings down, perched, attack; the marauder: idle, walk 0..5, fire, hit, fall, die_1..die_4),
+# order of the frames (the bird: glide, wings up, wings down, perched, attack; the marauder: idle, walk 0..5, fire, hit, fall, die_1..die_4; the monster: idle, walk1..4, attack1..3, die1..4),
 # written as one strip per direction
 KINDS = {
     "marauder": (("idle_dir%d.png",) + tuple("walk_%d_dir%%d.png" % n for n in range(6))
                  + ("fire_dir%d.png", "hit_dir%d.png", "fall_dir%d.png")
                  + tuple("die_%d_dir%%d.png" % n for n in range(1, 5)), DARK),
-    "monster": ("idle_dir%d.png", MONSTER),
+    "monster": (("idle_dir%d.png",) + tuple("walk%d_dir%%d.png" % n for n in range(1, 5))
+                + tuple("attack%d_dir%%d.png" % n for n in range(1, 4)) + tuple("die%d_dir%%d.png" % n for n in range(1, 5)), MONSTER),
     "bird": (("glide_dir%d.png", "flap_a_dir%d.png", "flap_b_dir%d.png", "sit_dir%d.png", "attack_dir%d.png"), BIRD),
     "corpse": ("idle_dir0.png", DARK),
     "loot": ("idle_dir0.png", LOOT),

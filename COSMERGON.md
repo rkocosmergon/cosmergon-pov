@@ -154,7 +154,7 @@ corner; angles in degrees, 0 = east, counter-clockwise.
 | `row <y> <48 characters>` | a whole row, west to east: `.` empty, `#` cell, `=` wall, `T` tower, `O` own, and with the capability `ring` `R` ring, `K` alcove, `P` shaftlo, `Q` shafthi, with the capability `hole` `H` hole, and with the capability `rubble` `r` rubble, `u` tower_down | exactly 48 characters |
 | `thing <id> <kind> <x> <y> <angle> [<z>]` | places or moves a thing: `marauder`, `loot`, and with the capability `kinds` `monster`, `bird`, `corpse` ("Thing kinds"), with the capability `deployable` `bomb`, `mega_bomb`, `mine` ("Deployables"); with the capability `fall` a sixth number, the height of its feet over the floor ("Falling") | id 0..255; 0 <= x, y < 48; angle within +-1,000,000; z integer -2048..128 |
 | `gone <id>` | removes a thing (unknown id: nothing happens) | id 0..255 |
-| `shot <id> <angle>` | the thing fires along the angle (a marauder: 300 ms of its fire look, a muzzle flash and a trace; a bird: 300 ms of its attack; a monster: the trace only); capability `fight` ("Walking and fighting") | id of a thing that was placed (else rejected), angle as for `thing` |
+| `shot <id> <angle>` | the thing fires along the angle (a marauder: 300 ms of its fire look, a muzzle flash and a trace; a bird: 300 ms of its attack; a monster: 300 ms of its attack, three pictures, and the trace, no flash); capability `fight` ("Walking and fighting") | id of a thing that was placed (else rejected), angle as for `thing` |
 | `hit <id>` | the thing is hit (a marauder: 250 ms of its hit look; the others show nothing new); capability `fight` | id of a thing that was placed (else rejected) |
 | `cam <x> <y> <angle> [<z>]` | camera; the eye is 41 units above the floor of the cell it stands in; with the capability `fall` a fourth number, the height of the feet, the eye stands 41 over them ("Falling") | as `thing`; z integer -128..128 |
 | `light <level>` | light level of all sectors | 0..255 |
@@ -588,44 +588,44 @@ needs neither Blender nor any picture outside this repository. Without a theme t
   the metre, 8 directions. `tools/make_figures.py <picture-dir>` reduces the renders by 5 to **32 points to the metre**
   (one point = one unit of the engine; a wall's 128 units are a cell of 4 m), puts every point on a role of the theme layout
   and writes the templates. The renders are not part of the repository, the templates are.
-- **Templates.** `assets/figures/<kind>-<direction>.png`: 29 small files (largest 2.9 kB, 46.0 kB together, with the four looks of the dying; before them 2.0 kB and 37.5 kB; with the three deployables 0.94 kB of it; before the strips of the fight 1.6 kB and 24.0 kB), 8 bit paletted
+- **Templates.** `assets/figures/<kind>-<direction>.png`: 29 small files (largest 9.6 kB, 103.0 kB together, with the twelve looks of the monster; before them 2.9 kB and 46.0 kB, with the four looks of the dying of the marauder; before those 2.0 kB and 37.5 kB; with the three deployables 0.94 kB of it; before the strips of the fight 1.6 kB and 24.0 kB), 8 bit paletted
   PNG cut to the figure's box. A template holds the palette INDICES of the theme layout (`theme_art.py`), not colours, so it is
   the same file for every theme; the PNG's own palette only shows it in the colours of `wueste`. Value 0 is transparent, value
   v + 1 is the index v. The private chunk `cORg` holds the origin (left and top offset of the Doom picture). Direction 0: the
   figure faces the viewer; 1 turns towards the viewer's right, and so on counter-clockwise seen from above. Engine rotation n
   (1..8) is direction -(n - 1) mod 8. A figure uses only the navy and the keys `t0`, `t1`, `y0`, `y1` of the roles (the x
-  keys of a role are hazed earlier than a sprite's light is). **A kind with several looks** (the bird has five, the marauder fourteen: `FRAMES` in
+  keys of a role are hazed earlier than a sprite's light is). **A kind with several looks** (the bird has five, the marauder fourteen, the monster twelve: `FRAMES` in
   `tools/figures.py`) is still one file a direction: the looks stand side by side in one strip, their origin rows on one line, and
   the private chunk `cFRM` holds for each look its first column, width, height, left and top offset (`figures.read_frames`,
   `write_strip`; `read_template` gives the first look). The strip of a direction keeps the name `bird-<direction>.png`; the first look of every strip is the figure's
   look from before the strips (a test compares them with the templates of that time).
-- **Sprites.** `TROOA1`..`A8` (marauder), `BOSSA1`..`A8` (monster), `TROOA1`..`N8` (marauder: A idle, B..G the six pictures of a walking cycle, H fire, I hit, J fall, K..N the four pictures of its dying, standing to lying), `HEADA1`..`E8` (bird: A glide, B wings up,
+- **Sprites.** `TROOA1`..`A8` (marauder), `BOSSA1`..`L8` (monster: A idle, B..E the four pictures of a walking cycle, F..H its attack, I..L its dying), `TROOA1`..`N8` (marauder: A idle, B..G the six pictures of a walking cycle, H fire, I hit, J fall, K..N the four pictures of its dying, standing to lying), `HEADA1`..`E8` (bird: A glide, B wings up,
   C wings down, D perched, E attack), `POL5A0` (corpse), `BPAKA0` (loot) and the three small sprites of a shot `PUFFA0`, `PUFFB0`
   (the muzzle flash, two pictures), `PUFFC0` (the point the trace takes its colour from), made in `tools/figures.py` (`fight_lumps`), no
-  template file; 168 lumps, 341.5 kB with the deployables (136 and 286.5 kB before the dying) (`BAR1A0`, `FCANA0`, `SMITA0`). A theme PWAD grows from 8,286,919 to 8,425,336 bytes (+138,417; before the bird's looks:
-  8,378,052) and now to 8,573,104 (+147,768 for the fight). The theme `wueste` grew from 9,080,512 to 9,135,941 bytes (+55,429) with the four looks of the dying (32 lumps). Two builds are the same bytes.
-- **Sizes** (measured on the renders, outline included; origin at the feet): monster 3.66 m (about 3.7 m) high, 2.55 m wide from the front
-  (2.9 m at an angle), 2.75 m deep: 117 x 82 points; marauder 64 points (2.0 m); bird 3.04 m of wing span, 1.27 m high, 98 x 40 points
+  template file; 256 lumps, 1,004.6 kB with the deployables (168 and 341.5 kB before the monster's twelve looks, 136 and 286.5 kB before the marauder's dying) (`BAR1A0`, `FCANA0`, `SMITA0`). A theme PWAD grows from 8,286,919 to 8,425,336 bytes (+138,417; before the bird's looks:
+  8,378,052) and now to 8,573,104 (+147,768 for the fight). The theme `wueste` grew from 9,080,512 to 9,135,941 bytes (+55,429) with the four looks of the dying (32 lumps) and to 9,800,457 bytes (+664,516) with the twelve looks of the monster (88 lumps). Two builds are the same bytes.
+- **Sizes** (measured on the renders, outline included; origin at the feet): monster (the cluster on four legs of cos20 #941; before it 3.66 m, 117 x 82 points) 3.25 m high,
+  3.8 m wide from the front (4.4 m at an angle at the widest, its legs splayed), 104 x 121 points in the idle look, lying (look L) 47 points high; marauder 64 points (2.0 m); bird 3.04 m of wing span, 1.27 m high, 98 x 40 points
   (glide; wings up 58 points high, wings down 40, perched 42 high and 35 to 69 wide), its origin at its lowest point, so with the
   lift of 40 units (`s_thing_kind`) it floats from 40 to 81 units over the floor (to 98 with the wings up, plus the swing of 6);
   corpse 61 x 13 points; loot 24 x 19; bomb 26 x 26, mega_bomb 37 x 34, mine 36 x 15 (drawn at twice their true size, see "Deployables"; a theme PWAD is now 8,820,647 bytes with the faces of "Rubble").
-- **Tones.** The monster is the dark one: its body is the navy of the lines (40 percent of its points; the marauder 16),
-  limbs and armour the tower's `y1` and `y0`; its mouth is navy with teeth and its eyes in the tone of `own` (yellow or
-  orange: bright in every theme), so the face holds in all three themes. A darker tone than the navy does not exist in the
+- **Tones.** The monster is the dark one: its darkest prisms are the navy of the lines, its purple and olive prisms the tower's
+  `y1` and `y0`; it has no face: its core glows in the tones of `wall` (calm; the render's two tones of it) and in the tone of `own` (yellow or
+  orange: bright in every theme) when the mouth is open in the attack, so the core holds in all three themes. (Before cos20 #941: body navy, eyes and teeth in `own`.) A darker tone than the navy does not exist in the
   layout, and the marauder already uses `y1`, the darkest of the roles. The haze (measured with the monster at 6 to 80 m in
   `wueste`): the navy is not hazed at any distance, `y1` not up to 80 m, the tops `t*` and the `own` tone from about 24 m (one
   step to the horizon colour). A far monster is therefore a dark body with a hazed rim.
 - **The deployables** (`bomb`, `mega_bomb`, `mine`) are three more templates of the same kind ("Deployables").
 - **Make anew.** Render the models (picture folders `marauder`, `monster`, `bird`, `corpse`, `loot` with `idle_dir0..7.png`,
   `walk_0_dir0..7.png` .. `walk_5_dir0..7.png`, `fire_dir0..7.png`, `hit_dir0..7.png` and `fall_dir0..7.png` for the marauder,
-  `glide_dir0..7.png`, `flap_a_dir0..7.png`, `flap_b_dir0..7.png`, `sit_dir0..7.png` and `attack_dir0..7.png` for the bird, `idle_dir0.png` for the corpse and
+  `idle`, `walk1..4`, `attack1..3` and `die1..4` (`<name>_dir0..7.png`) for the monster, `glide_dir0..7.png`, `flap_a_dir0..7.png`, `flap_b_dir0..7.png`, `sit_dir0..7.png` and `attack_dir0..7.png` for the bird, `idle_dir0.png` for the corpse and
   the loot), then
   `python3 tools/make_figures.py <picture-dir>` and commit the templates. The colour tables of the render colours are at the
   top of `tools/make_figures.py`.
 - **Licence.** The figure pictures (the models, the renders and the templates in `assets/figures/`) are own work of the
   project and under the licence of this repository, GPL-2.0-or-later, like the pictures `tools/theme_art.py` draws.
   No third-party picture is used.
-- **Not done.** The monster does not walk: one picture per direction. The marauder's `fall` look is in the strip and not shown yet
+- **Not done.** The iso view (`frontend/landing/iso`, `monster.png`) still has the old monster: it is not rendered from this model (its sheet has other rows). The marauder's `fall` look is in the strip and not shown yet
   (it needs the height from the stream).
 - **Source art, found with the walking cycle and mended.** The first renders of `walk_0..5` had only three different pictures
   (`walk_0` = `walk_3` = idle, `walk_1` = `walk_2`, `walk_4` = `walk_5`): the gait put the legs at `sin` of the phase, which
@@ -713,11 +713,16 @@ word in capitals is rejected as a whole, counted, and changes nothing (as every 
   figure of 2 m walks at about 1.6 m/s with 0.7 m between the feet, a cycle (two steps) is 1.4 m in 0.86 s, a picture 143 ms.
   A walker that is faster or slower than that skates a little or hardly moves its feet; a distance-based stride would need a speed from the
   stream, which the lines do not carry (the same reason the bird's flight is guessed from the position, "Flying and perching").
+- **The monster** (cos20 #941; a theme with its strip of twelve, else it is drawn as before, one look): it walks like a marauder (it is a `MOTION_WALKER`), the four looks B..E each
+  `POV_MONSTER_BEAT_STEPS` = 8 steps (229 ms, the cycle 0.91 s: it is large and slow), standing after the same 14 steps; `shot` shows its attack F, G, H, one third of the 300 ms each; `hit` changes
+  nothing; it has no fall look. The dying: "Dying and rising". The pictures are chosen in `thing_look` (the monster's branch), the layout of looks in `die_base`, `die_has`
+  and the enums `MONSTER_LOOKS`.. at the head of the file. A monster that is defeated is sent as `corpse` under its key (`scope.py`, `sight`); a `gone` is a thing that left the stream
+  (also out of the window) and is not read as a defeat: it is removed at once. Tests: `tests/test_fight.py`, `Monster`; the figures `tests/test_figures.py`, `MonsterLooks`.
 - **Fire.** `shot` on a marauder: the look H (fire) for `POV_FIRE_STEPS` = 11 steps (300 ms; 10.5 rounded) from the next picture, over
   walking and standing. On a bird: the fifth look, E (attack), for the same time, with the wing beat of the air kept: the bird still moves
-  in height. No flash, no trace. On a monster: no pose (it has none). On loot and corpse: nothing.
+  in height. No flash, no trace. On a monster (a theme with its twelve looks): the looks F, G, H one third of the 300 ms each (wind up, thrust, back), no flash, the trace of a marauder's shot; with one look: no pose. On loot and corpse: nothing.
 - **Hit.** `hit` on a marauder: the look I for `POV_HIT_STEPS` = 9 steps (250 ms; 8.75 rounded). The last of `shot` and `hit` decides the
-  pose, each running its own time from its line. Bird and monster: nothing new. The look J (fall) is in the strip and not used yet.
+  pose, each running its own time from its line. Bird and monster: nothing new (the monster has no hit look). The look J (fall) is in the strip and not used yet.
 - **Muzzle flash.** A marauder's shot only: two pictures of 2 x 2 units (6 cm), the bright and the dim tone of the role `own` (the
   theme's palette: bright in every theme), each 2 steps (4 steps, 114 ms), at the muzzle: 20 units in front of the marauder's origin along the
   angle, 40 units over its floor (the eye is 41). A sprite of the theme (`PUFFA0`, `PUFFB0`).
@@ -763,17 +768,17 @@ word in capitals is rejected as a whole, counted, and changes nothing (as every 
   theme without the strips; no theme), the walking cycle (the six looks in order, 5 steps each, 30 for the cycle, 14 steps to stand,
   one phase a marauder, no walking for the others), `shot` (the look is the strip's fire look, the flash two pictures of at most two units,
   the trace five points wide across its direction (flat, steep, slanted) without a gap to the edge of the picture and gone after 120 ms, a wall stops it, a wall or a sprite in front hides it,
-  the angle, the bird's attack, the monster's trace only, loot and corpse nothing), `hit` (the look, 250 ms, the last line decides), the wrong lines (rejected,
+  the angle, the bird's attack, the monster's trace with its one look, loot and corpse nothing), `hit` (the look, 250 ms, the last line decides), the wrong lines (rejected,
   counted, nothing changes), 400 random shots, and live mode (pictures while a shot is seen, none after). Which look is shown is proved
   with themes whose strips are written in another order, not with the program's own table. `tests/test_control.py` has the lines in its
   bad lines and in the 20,000 random valid ones, `tests/test_kinds.py` the probe of the word.
 
 ### Dying and rising
 
-`thing <id> corpse ...` for an id that was a `marauder` (the bridge's way of laying it down) plays the four looks K..N of its strip, 120 ms
-(4 steps) each, with the marauder's sprite in the direction it faced when it fell (the corpse line's angle does not turn it); then the
+`thing <id> corpse ...` for an id that was a `marauder` or a `monster` (the bridge's way of laying it down: a downed body keeps its key) plays the four looks K..N of the marauder's strip (the monster's I..L), 120 ms
+(4 steps) each, with its own sprite in the direction it faced when it fell (the corpse line's angle does not turn it); then the
 corpse (`POL5`) stands. `thing <id> marauder ...` for an id that was a corpse plays the same four backwards (N..K) and then the marauder
-stands. A change of mind in the middle goes on from the picture it shows, without a jump. A corpse or a marauder seen first, the monster, the
+stands. A change of mind in the middle goes on from the picture it shows, without a jump. A corpse or a marauder seen first, the
 bird, loot, a theme with the strip of ten and a program built with `NO_FIGHT=1` show nothing new. No new line, no new capability word (it is part of `fight`).
 In live mode the pictures come from the clock (`things_changed`); once the corpse lies it costs nothing. Code: `die_look`, `thing_place`,
 `commit` in `doomgeneric/pov_control.c`. The four looks were added to the strips of A..J without touching those (rendered `die_1..4` of the

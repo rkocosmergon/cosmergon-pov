@@ -112,8 +112,8 @@ def themed(kind, order):
     return _themes[key]
 
 
-def marauder_first(k):
-    return themed("marauder", [k] + [i for i in range(figures.FRAMES["marauder"]) if i != k])
+def marauder_first(k, kind="marauder"):
+    return themed(kind, [k] + [i for i in range(figures.FRAMES[kind]) if i != k])
 
 
 def differing(a, b):
@@ -175,7 +175,7 @@ def shot_run(extra_before="", ages=14, kind="marauder", line="shot 1 0\n", cam=S
 class Without(unittest.TestCase):
     """Without the word `fight` the pictures are those before: a program without it, and a theme without the new looks."""
 
-    SCENE = (CAM + thing("marauder", 27.43, 24.5, 180, 1) + thing("monster", 29.5, 22.5, 90, 2) + thing("bird", 27.5, 26.5, 0, 3)
+    SCENE = (CAM + thing("marauder", 27.43, 24.5, 180, 1) + thing("corpse", 29.5, 22.5, 90, 2) + thing("bird", 27.5, 26.5, 0, 3)
              + thing("marauder", 26.5, 23.5, 45, 4) + "next\n"
              + "".join(thing("marauder", 27.43 + 0.05 * k, 24.5, 180, 1) + thing("bird", 27.5 + 0.04 * k, 26.5, 0, 3)
                      + thing("marauder", 26.5, 23.5 + 0.05 * k, 45, 4) + "cam 24.5 24.5 %d\nnext\n" % (3 * k) for k in range(40))
@@ -255,7 +255,7 @@ class Walking(unittest.TestCase):
             self.assertGreaterEqual(len(set(got)), 2, angle)
 
     def test_the_other_kinds_do_not_walk(self):
-        for kind in ("monster", "loot", "corpse"):
+        for kind in ("loot", "corpse"):
             got = run(CAM + walking(40, kind))
             self.assertEqual(len(set(got)), 1, kind)
 
@@ -325,7 +325,7 @@ class Dying(unittest.TestCase):
 
     def test_other_kinds_and_a_first_sight_show_no_animation(self):
         self.assertEqual(len(set(run(CAM + thing("corpse") + "next 40\n"))), 1, "a corpse seen first lies")
-        for kind in ("monster", "loot"):
+        for kind in ("loot",):
             got = run(CAM + thing(kind) + "next\n" + thing("corpse", x=X0 + 0.0001) + "next\n" * 12)
             self.assertEqual(len(set(got[1:])), 1, kind)
 
@@ -354,6 +354,120 @@ class Dying(unittest.TestCase):
         got = run(CAM + thing() + "next\n" + thing("corpse", x=X0 + 0.0001) + "next\n" * 3, theme=path)
         self.assertEqual(len(set(got[2:])), 1, "no animation: the corpse from the first picture on")
         self.assertEqual(got[2], run(CAM + thing("corpse") + "next\n", theme=path)[-1])
+
+
+def monster_one_look_theme():
+    """A theme whose monster has the one look of before the twelve (cached)."""
+    if "monster-one" not in _themes:
+        directory = figure_dir()
+        palette = make_theme.build_palette(dict(make_theme.THEMES["wueste"]))
+        for d in range(8):
+            path = os.path.join(directory, figures.template_name("monster", d))
+            figures.write_strip(path, figures.read_frames(path)[:1], palette)
+        saved = figures.FRAMES["monster"]
+        figures.FRAMES["monster"] = 1
+        try:
+            path = os.path.join(WORK.name, "theme-monster-one.wad")
+            with open(path, "wb") as handle:
+                old_dir, figures.FIGURES_DIR = figures.FIGURES_DIR, directory
+                try:
+                    handle.write(make_theme.wad_bytes(make_theme.build_theme("wueste")))
+                finally:
+                    figures.FIGURES_DIR = old_dir
+        finally:
+            figures.FRAMES["monster"] = saved
+        _themes["monster-one"] = path
+    return _themes["monster-one"]
+
+
+MBEAT = 8                            # steps a picture of the monster's walking cycle is held
+MLOOK_ATTACK0, MLOOK_DIE0 = 5, 8
+
+
+def monster_picture(k, angle=180):
+    """The picture of a standing monster that shows look k of its strip of twelve (the theme where k is the first look)."""
+    return run(CAM + thing("monster", angle=angle) + "next\n", theme=marauder_first(k, "monster"))[-1]
+
+
+class Monster(unittest.TestCase):
+    """The monster of twelve looks (cos20 #941): A idle, B..E walk, F..H attack, I..L dying; the pictures are proved with themes whose
+    strips are written in another order, as the marauder's."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.look = [monster_picture(k) for k in range(12)]
+        cls.corpse = run(CAM + thing("corpse") + "next\n")[-1]
+
+    def test_the_strip_has_twelve_looks_and_they_differ(self):
+        self.assertEqual(figures.FRAMES["monster"], 12)
+        self.assertEqual(len(set(self.look)), 12)
+
+    def test_a_monster_that_moves_walks_through_four_looks_8_steps_each_and_one_that_stands_does_not(self):
+        stands = run(CAM + thing("monster") + "next 60\n")
+        self.assertEqual(len(set(stands)), 1)
+        self.assertEqual(stands[0], self.look[0])
+        moves = run(CAM + walking(70, "monster"))
+        self.assertEqual(moves[0], self.look[0], "a thing seen first stands")
+        for k in range(1, 70):
+            step = k + 1
+            self.assertEqual(moves[k], self.look[1 + ((step + 1 * 3) // MBEAT) % 4], "picture %d" % k)
+        self.assertEqual(len({moves[k] for k in range(1, 70)}), 4)
+
+    def test_a_walking_monster_stands_after_14_steps_without_a_move(self):
+        got = run(CAM + walking(20, "monster") + "next 30\n")
+        for k in range(20 + STAND, len(got)):
+            self.assertEqual(got[k], self.look[0], k)
+
+    def test_the_attack_runs_through_three_looks_in_300_ms_and_the_monster_stands_again(self):
+        got = shot_run(kind="monster", ages=14, cam=CAM, shooter=thing("monster", angle=180))
+        order = [self.look[MLOOK_ATTACK0 + n] for n in range(3)]
+        seen = [p for p in got[1:1 + FIRE] if p in order]
+        self.assertEqual(len(seen), FIRE, "the attack is shown the whole 300 ms")
+        firsts = [seen.index(o) for o in order]
+        self.assertEqual(firsts, sorted(firsts), "wind up, thrust, back: in order")
+        self.assertEqual(len(set(seen)), 3)
+        for p in got[1 + FIRE:]:
+            self.assertEqual(p, self.look[0], "then it stands")
+
+    def test_a_program_without_the_word_shows_the_monster_in_its_idle_look_only(self):
+        res = run_with(NOFIGHT_BIN, THEME, CAM + walking(20, "monster") + thing("corpse") + "next 12\n")
+        self.assertEqual(res.rc, 0, res.err)
+        self.assertEqual(set(res.frames[:20]), {self.look[0]})
+
+    def test_a_hit_changes_nothing_of_the_monster(self):
+        got = run(CAM + thing("monster") + "next\nhit 1\n" + "next\n" * 12)
+        self.assertEqual(len(set(got)), 1)
+
+    def test_it_dies_in_four_looks_and_then_the_corpse_lies(self):
+        got = run(CAM + thing("monster") + "next\n" + thing("corpse", x=X0 + 0.0001) + "next\n" * (4 * DIE + 4))
+        for n in range(4):
+            for age in range(DIE):
+                self.assertEqual(got[1 + n * DIE + age], self.look[MLOOK_DIE0 + n], "look %d, age %d" % (n, age))
+        for k in range(1 + 4 * DIE, len(got)):
+            self.assertEqual(got[k], self.corpse, k)
+
+    def test_it_falls_the_way_it_faced(self):
+        for angle in (0, 90, 225):
+            first = run(CAM + thing("monster", angle=angle) + "next\n" + thing("corpse", angle=180) + "next\n" * (DIE + 1))[1]
+            self.assertEqual(first, monster_picture(MLOOK_DIE0, angle), angle)
+
+    def test_a_corpse_rises_the_four_looks_backwards_and_the_monster_stands(self):
+        got = run(CAM + thing("corpse") + "next\n" + thing("monster", x=X0 + 0.0001) + "next\n" * (4 * DIE + 4))
+        for n in range(4):
+            for age in range(DIE):
+                self.assertEqual(got[1 + n * DIE + age], self.look[MLOOK_DIE0 + 3 - n], "look %d, age %d" % (3 - n, age))
+        self.assertEqual(got[-1], self.look[0])
+
+    def test_a_corpse_that_was_a_monster_does_not_rise_as_a_marauder_in_the_monsters_pictures(self):
+        got = run(CAM + thing("monster") + "next\n" + thing("corpse") + "next\n" * (4 * DIE + 2) + thing() + "next\n" * (4 * DIE + 4))
+        self.assertEqual(got[-1], look_picture(0), "a marauder stands (its own idle look)")
+        self.assertEqual(got[-4 * DIE - 4 + 1], look_picture(LOOK_DIE0 + 3), "it rises in the marauder's pictures, not the monster's")
+
+    def test_a_theme_with_one_look_for_the_monster_shows_nothing_new(self):
+        path = monster_one_look_theme()
+        got = run(CAM + walking(20, "monster") + "shot 1 0\nnext 14\n" + thing("corpse") + "next 12\n", theme=path)
+        self.assertEqual(len(set(got[:34])), 1, "it walks and fights in one picture")
+        self.assertEqual(len(set(got[35:])), 1, "and falls as a corpse at once")
 
 
 class Shots(unittest.TestCase):
@@ -394,7 +508,8 @@ class Shots(unittest.TestCase):
                  ("steep", up, thing("monster", 26.7, 23.6, 0), 260, "row"),
                  ("slanted", up, thing("marauder", 25.0, 25.5, 0), 30, "col")]
         for name, cam, shooter, angle, along in cases:
-            got = run(cam + shooter + "next\nshot 1 %d\n" % angle + "next\n" * 10, size="320x200")
+            got = run(cam + shooter + "next\nshot 1 %d\n" % angle + "next\n" * 10, size="320x200",
+                      theme=monster_one_look_theme())      # the monster's attack look would be part of the difference
             line = pixels_differing(got[1], got[7], 320, 200)
             if name != "steep":
                 first = min(x for x, _y in line)
@@ -498,9 +613,11 @@ class Shots(unittest.TestCase):
         self.assertEqual(got[1 + FIRE], rest[1 + FIRE], "after 300 ms the wings beat again")
         self.assertEqual(got[1 + FIRE + 4], rest[1 + FIRE + 4])
 
-    def test_a_monster_shows_no_pose_and_no_flash_only_the_trace(self):
-        got = shot_run(kind="monster", ages=12)
-        rest = run(SIDE + thing("monster", 26.5, 25.5, 0) + "next\n" + "next\n" * 12)
+    def test_a_monster_shows_no_flash_only_the_trace(self):
+        """With the monster's one look (the attack look of the strip of twelve is tested in Monster): no pose, no flash, the trace."""
+        theme = monster_one_look_theme()
+        got = shot_run(kind="monster", ages=12, theme=theme)
+        rest = run(SIDE + thing("monster", 26.5, 25.5, 0) + "next\n" + "next\n" * 12, theme=theme)
         for age in range(TRACE):
             line = differing(got[1 + age], rest[1 + age])
             self.assertTrue(line, age)

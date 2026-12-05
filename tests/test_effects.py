@@ -39,6 +39,9 @@ def setUpModule():
         handle.write(make_map.wad_bytes(make_map.build_map("flat")))
     with open(THEME, "wb") as handle:
         handle.write(make_theme.wad_bytes(make_theme.build_theme("wueste")))
+    if not os.path.exists(BIN_NO):  # the gate's build, made here as test_hud makes NO_HUD=1
+        subprocess.run(["make", "-C", os.path.join(ROOT, "doomgeneric"), "-f", "Makefile.headless", "NO_EFFECTS=1", "-j4"],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def tearDownModule():

@@ -35,7 +35,7 @@ SCALE = 320 / 384
 # the indices a figure may use: the navy, and the tops and the y side of each role (the x keys haze earlier than a
 # sprite's light does, the ground and the sky are not for a figure)
 ALLOWED = {art.I_OUTLINE} | {art.I_ROLE[r][k] for r in art.ROLES for k in ("t0", "t1", "y0", "y1")}
-EXPECTED_NAMES = sorted(["TROO%s%d" % (letter, n) for letter in "ABCDEFGHIJ" for n in range(1, 9)] + ["BOSSA%d" % n for n in range(1, 9)]
+EXPECTED_NAMES = sorted(["TROO%s%d" % (letter, n) for letter in "ABCDEFGHIJKLMN" for n in range(1, 9)] + ["BOSSA%d" % n for n in range(1, 9)]
                         + ["HEAD%s%d" % (letter, n) for letter in "ABCDE" for n in range(1, 9)] + ["POL5A0", "BPAKA0"]
                         + ["PUFFA0", "PUFFB0", "PUFFC0"]
                         + ["BAR1A0", "FCANA0", "SMITA0"])      # the deployables: bomb, mega bomb, mine, one look from every side
@@ -120,9 +120,9 @@ class Templates(unittest.TestCase):
         for path in paths:
             self.assertTrue(os.path.exists(path), path)
             size = os.path.getsize(path)
-            self.assertLess(size, 2048, path)
+            self.assertLess(size, 3072, path)       # the marauder's strip has fourteen looks
             total += size
-        self.assertLess(total, 40000)
+        self.assertLess(total, 50000)
         self.assertEqual(sorted(os.listdir(figures.FIGURES_DIR)), sorted(os.path.basename(p) for p in paths), "no stray file")
 
     def test_templates_are_wellformed_and_use_only_the_allowed_indices(self):
@@ -218,7 +218,7 @@ class Strips(unittest.TestCase):
                 self.assertLess(40 + 6 + top, 128, "in flight, the swing included, under the top of a cell")
 
     def test_the_marauder_walks_through_six_different_looks_in_every_direction(self):
-        # idle, walk_0..5, fire, hit, fall (make_figures.py); a gait at sin of the phase gave three (cos20 #831)
+        # idle, walk_0..5, fire, hit, fall, die_1..4 (make_figures.py); a gait at sin of the phase gave three (cos20 #831)
         for direction in range(8):
             path = os.path.join(figures.FIGURES_DIR, figures.template_name("marauder", direction))
             looks = figures.read_frames(path)
@@ -251,7 +251,7 @@ class Lumps(unittest.TestCase):
             self.assertGreater(first, names.index("F_END"), "after the floors")
             self.assertEqual(sorted(names[first + 1:last]), EXPECTED_NAMES, theme)
             self.assertEqual(len(names), len(set(names)), "no name twice: " + theme)
-            self.assertFalse([n for n in names if re.match(r"TROO[K-Z]", n)], "no placeholders for a death frame")
+            self.assertFalse([n for n in names if re.match(r"TROO[O-Z]", n)], "no looks beyond the four of the dying (K..N)")
 
     def test_a_picture_lump_is_wellformed_and_uses_the_allowed_indices(self):
         checked = 0

@@ -53,7 +53,7 @@ def setUpModule():
     with open(MAP, "wb") as handle:
         handle.write(make_map.wad_bytes(make_map.build_map("flat")))
     with open(THEME, "wb") as handle:
-        handle.write(make_theme.wad_bytes(make_theme.build_theme("wueste")))
+        handle.write(wad_with_figures(figure_dir()))
     if not os.path.exists(NOFIGHT_BIN):
         subprocess.run(["make", "-C", os.path.join(ROOT, "doomgeneric"), "-f", "Makefile.headless", "NO_FIGHT=1", "-j4"],
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -78,26 +78,36 @@ def run(lines, theme=THEME, binary=None, rejected=0, size=None):
     return res.frames
 
 
+def figure_dir():
+    """A private copy of the figure templates (the tests rewrite strips in it)."""
+    directory = tempfile.mkdtemp(dir=WORK.name)
+    for name in os.listdir(figures.FIGURES_DIR):
+        shutil.copy(os.path.join(figures.FIGURES_DIR, name), directory)
+    return directory
+
+
+def wad_with_figures(directory):
+    old = figures.FIGURES_DIR
+    figures.FIGURES_DIR = directory
+    try:
+        return make_theme.wad_bytes(make_theme.build_theme("wueste"))
+    finally:
+        figures.FIGURES_DIR = old
+
+
 def themed(kind, order):
     """A theme whose strips of `kind` are written in the order `order` (indices of the looks); cached."""
     key = (kind, tuple(order))
     if key not in _themes:
-        directory = tempfile.mkdtemp(dir=WORK.name)
+        directory = figure_dir()
         palette = make_theme.build_palette(dict(make_theme.THEMES["wueste"]))
-        for name in os.listdir(figures.FIGURES_DIR):
-            shutil.copy(os.path.join(figures.FIGURES_DIR, name), directory)
         for d in range(8):
             path = os.path.join(directory, figures.template_name(kind, d))
             looks = figures.read_frames(path)
             figures.write_strip(path, [looks[i] for i in order], palette)
-        old = figures.FIGURES_DIR
-        figures.FIGURES_DIR = directory
-        try:
-            path = os.path.join(WORK.name, "theme-%d.wad" % len(_themes))
-            with open(path, "wb") as handle:
-                handle.write(make_theme.wad_bytes(make_theme.build_theme("wueste")))
-        finally:
-            figures.FIGURES_DIR = old
+        path = os.path.join(WORK.name, "theme-%d.wad" % len(_themes))
+        with open(path, "wb") as handle:
+            handle.write(wad_with_figures(directory))
         _themes[key] = path
     return _themes[key]
 
@@ -255,6 +265,95 @@ class Walking(unittest.TestCase):
         one = run(CAM + "".join(thing(x=X0 + 0.0001 * (k % 2), ident=1) + "next\n" for k in range(40)))
         self.assertNotEqual(walk_look(25, 1), walk_look(25, 2), "the ids 1 and 2 are a beat out of step")
         self.assertGreater(len(set(got)), len(set(one)))
+
+
+DIE = 4                              # steps a picture of the dying is held (120 ms)
+LOOK_DIE0 = 10
+
+
+def look_picture(k):
+    """The picture of a standing marauder (looking at the camera) that shows look k: the first look of a theme that has k first."""
+    return run(CAM + thing() + "next\n", theme=marauder_first(k))[-1]
+
+
+class Dying(unittest.TestCase):
+    """`thing` with kind corpse for a marauder that was there: the four looks K..N, 120 ms each, then the corpse; backwards when it rises."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.die = [look_picture(LOOK_DIE0 + n) for n in range(4)]
+        cls.stand = look_picture(0)
+        cls.corpse = run(CAM + thing("corpse") + "next\n")[-1]
+
+    def fall(self, after=0):
+        return run(CAM + thing() + "next\n" + thing("corpse", x=X0 + 0.0001) + "next\n" * (4 * DIE + 4 + after))
+
+    def test_the_four_looks_come_in_order_120_ms_each_then_the_corpse(self):
+        got = self.fall()
+        for n in range(4):
+            for age in range(DIE):
+                self.assertEqual(got[1 + n * DIE + age], self.die[n], "look %d, age %d" % (n, age))
+        for k in range(1 + 4 * DIE, len(got)):
+            self.assertEqual(got[k], self.corpse, "picture %d: the corpse" % k)
+        self.assertEqual(len({self.stand, *self.die, self.corpse}), 6, "six different pictures")
+
+    def test_it_falls_the_way_it_faced_not_the_way_the_corpse_line_says(self):
+        for angle in (0, 90, 225):
+            lines = CAM + thing(angle=angle) + "next\n" + thing("corpse", angle=180) + "next\n" * (DIE + 1)
+            same = CAM + thing(angle=angle) + "next\n"
+            first = run(lines)[1]
+            want = run(same, theme=marauder_first(LOOK_DIE0))[0]
+            self.assertEqual(first, want, angle)
+
+    def test_a_corpse_rises_with_the_four_looks_backwards_and_then_stands(self):
+        got = run(CAM + thing("corpse") + "next\n" + thing(x=X0 + 0.0001) + "next\n" * (4 * DIE + 4))
+        self.assertEqual(got[0], self.corpse)
+        for n in range(4):
+            for age in range(DIE):
+                self.assertEqual(got[1 + n * DIE + age], self.die[3 - n], "look %d, age %d" % (3 - n, age))
+        self.assertEqual(got[-1], self.stand)
+
+    def test_a_corpse_line_that_repeats_does_not_restart_it(self):
+        lines = CAM + thing() + "next\n" + "".join(thing("corpse", x=X0 + 0.0001 * (k % 2)) + "next\n" for k in range(4 * DIE + 4))
+        self.assertEqual(run(lines)[1:4 * DIE + 4], self.fall()[1:4 * DIE + 4])
+
+    def test_it_gets_up_again_from_where_it_is_in_falling(self):
+        got = run(CAM + thing() + "next\n" + thing("corpse") + "next\n" * (DIE + 1) + thing() + "next\n" * (3 * DIE))
+        self.assertEqual(got[1 + DIE], self.die[1], "second picture of the fall")
+        self.assertEqual(got[2 + DIE], self.die[1], "turned back in the middle of it: the same picture, no jump")
+        self.assertEqual(got[2 + DIE + DIE], self.die[0])
+
+    def test_other_kinds_and_a_first_sight_show_no_animation(self):
+        self.assertEqual(len(set(run(CAM + thing("corpse") + "next 40\n"))), 1, "a corpse seen first lies")
+        for kind in ("monster", "loot"):
+            got = run(CAM + thing(kind) + "next\n" + thing("corpse", x=X0 + 0.0001) + "next\n" * 12)
+            self.assertEqual(len(set(got[1:])), 1, kind)
+
+    def test_a_theme_without_the_four_looks_shows_the_corpse_at_once(self):
+        old = tempfile.mkdtemp(dir=WORK.name)
+        palette = make_theme.build_palette(dict(make_theme.THEMES["wueste"]))
+        src = figure_dir()
+        for name in os.listdir(src):
+            shutil.copy(os.path.join(src, name), old)
+        for d in range(8):
+            path = os.path.join(old, figures.template_name("marauder", d))
+            looks = figures.read_frames(path)
+            figures.write_strip(path, looks[:10], palette)
+        saved = figures.FRAMES["marauder"]
+        figures.FRAMES["marauder"] = 10
+        try:
+            path = os.path.join(WORK.name, "theme-ten.wad")
+            with open(path, "wb") as handle:
+                old_dir, figures.FIGURES_DIR = figures.FIGURES_DIR, old
+                try:
+                    handle.write(make_theme.wad_bytes(make_theme.build_theme("wueste")))
+                finally:
+                    figures.FIGURES_DIR = old_dir
+        finally:
+            figures.FRAMES["marauder"] = saved
+        got = run(CAM + thing() + "next\n" + thing("corpse", x=X0 + 0.0001) + "next\n" * 3, theme=path)
+        self.assertEqual(len(set(got[2:])), 1, "no animation: the corpse from the first picture on")
+        self.assertEqual(got[2], run(CAM + thing("corpse") + "next\n", theme=path)[-1])
 
 
 class Shots(unittest.TestCase):
@@ -545,6 +644,40 @@ class Live(unittest.TestCase):
         self.assertGreaterEqual(during - before, 3, "the pose and the end of the trace and the flash are pictures")
         self.assertLess(during - before, 14, "but not a picture a step")
         self.assertLessEqual(last - later, 1, "a marauder that stands again costs nothing (the clouds move a picture every 2 s)")
+
+    def test_the_dying_is_drawn_without_a_new_line_and_costs_nothing_after_it(self):
+        with tempfile.TemporaryDirectory() as out:
+            proc = subprocess.Popen(tc.command(MAP, ["-warp", "1", "1", "-pov-theme", THEME]), stdin=subprocess.PIPE,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=tc.engine_env(out, live=True, every=1))
+            holder = []
+            reader = threading.Thread(target=lambda: holder.append(proc.stderr.read()))
+            reader.start()
+
+            def count():
+                return len([n for n in os.listdir(out) if n.endswith(".ppm")])
+            try:
+                time.sleep(0.5)
+                proc.stdin.write((CAM + thing()).encode("ascii"))
+                proc.stdin.flush()
+                time.sleep(1.0)
+                before = count()
+                proc.stdin.write(thing("corpse", x=X0).encode("ascii"))       # one line only
+                proc.stdin.flush()
+                time.sleep(0.8)
+                during = count()
+                time.sleep(2.5)
+                later = count()
+                time.sleep(1.0)
+                last = count()
+            finally:
+                proc.stdin.close()
+            rc = proc.wait(timeout=30)
+            reader.join()
+            proc.stderr.close()
+            err = holder[0].decode()
+        self.assertEqual(rc, 0, err)
+        self.assertGreaterEqual(during - before, 4, "the four looks and the corpse are pictures, without another line")
+        self.assertLessEqual(last - later, 1, "a corpse that lies costs nothing (the clouds move a picture every 2 s)")
 
 
 if __name__ == "__main__":

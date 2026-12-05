@@ -588,22 +588,22 @@ needs neither Blender nor any picture outside this repository. Without a theme t
   the metre, 8 directions. `tools/make_figures.py <picture-dir>` reduces the renders by 5 to **32 points to the metre**
   (one point = one unit of the engine; a wall's 128 units are a cell of 4 m), puts every point on a role of the theme layout
   and writes the templates. The renders are not part of the repository, the templates are.
-- **Templates.** `assets/figures/<kind>-<direction>.png`: 29 small files (largest 2.0 kB, 37.5 kB together; with the three deployables 0.94 kB of it; before the strips of the fight 1.6 kB and 24.0 kB), 8 bit paletted
+- **Templates.** `assets/figures/<kind>-<direction>.png`: 29 small files (largest 2.9 kB, 46.0 kB together, with the four looks of the dying; before them 2.0 kB and 37.5 kB; with the three deployables 0.94 kB of it; before the strips of the fight 1.6 kB and 24.0 kB), 8 bit paletted
   PNG cut to the figure's box. A template holds the palette INDICES of the theme layout (`theme_art.py`), not colours, so it is
   the same file for every theme; the PNG's own palette only shows it in the colours of `wueste`. Value 0 is transparent, value
   v + 1 is the index v. The private chunk `cORg` holds the origin (left and top offset of the Doom picture). Direction 0: the
   figure faces the viewer; 1 turns towards the viewer's right, and so on counter-clockwise seen from above. Engine rotation n
   (1..8) is direction -(n - 1) mod 8. A figure uses only the navy and the keys `t0`, `t1`, `y0`, `y1` of the roles (the x
-  keys of a role are hazed earlier than a sprite's light is). **A kind with several looks** (the bird has five, the marauder ten: `FRAMES` in
+  keys of a role are hazed earlier than a sprite's light is). **A kind with several looks** (the bird has five, the marauder fourteen: `FRAMES` in
   `tools/figures.py`) is still one file a direction: the looks stand side by side in one strip, their origin rows on one line, and
   the private chunk `cFRM` holds for each look its first column, width, height, left and top offset (`figures.read_frames`,
   `write_strip`; `read_template` gives the first look). The strip of a direction keeps the name `bird-<direction>.png`; the first look of every strip is the figure's
   look from before the strips (a test compares them with the templates of that time).
-- **Sprites.** `TROOA1`..`A8` (marauder), `BOSSA1`..`A8` (monster), `TROOA1`..`J8` (marauder: A idle, B..G the six pictures of a walking cycle, H fire, I hit, J fall), `HEADA1`..`E8` (bird: A glide, B wings up,
+- **Sprites.** `TROOA1`..`A8` (marauder), `BOSSA1`..`A8` (monster), `TROOA1`..`N8` (marauder: A idle, B..G the six pictures of a walking cycle, H fire, I hit, J fall, K..N the four pictures of its dying, standing to lying), `HEADA1`..`E8` (bird: A glide, B wings up,
   C wings down, D perched, E attack), `POL5A0` (corpse), `BPAKA0` (loot) and the three small sprites of a shot `PUFFA0`, `PUFFB0`
   (the muzzle flash, two pictures), `PUFFC0` (the point the trace takes its colour from), made in `tools/figures.py` (`fight_lumps`), no
-  template file; 136 lumps, 286.5 kB with the deployables (`BAR1A0`, `FCANA0`, `SMITA0`). A theme PWAD grows from 8,286,919 to 8,425,336 bytes (+138,417; before the bird's looks:
-  8,378,052) and now to 8,573,104 (+147,768 for the fight). Two builds are the same bytes.
+  template file; 168 lumps, 341.5 kB with the deployables (136 and 286.5 kB before the dying) (`BAR1A0`, `FCANA0`, `SMITA0`). A theme PWAD grows from 8,286,919 to 8,425,336 bytes (+138,417; before the bird's looks:
+  8,378,052) and now to 8,573,104 (+147,768 for the fight). The theme `wueste` grew from 9,080,512 to 9,135,941 bytes (+55,429) with the four looks of the dying (32 lumps). Two builds are the same bytes.
 - **Sizes** (measured on the renders, outline included; origin at the feet): monster 3.66 m (about 3.7 m) high, 2.55 m wide from the front
   (2.9 m at an angle), 2.75 m deep: 117 x 82 points; marauder 64 points (2.0 m); bird 3.04 m of wing span, 1.27 m high, 98 x 40 points
   (glide; wings up 58 points high, wings down 40, perched 42 high and 35 to 69 wide), its origin at its lowest point, so with the
@@ -768,6 +768,19 @@ word in capitals is rejected as a whole, counted, and changes nothing (as every 
   with themes whose strips are written in another order, not with the program's own table. `tests/test_control.py` has the lines in its
   bad lines and in the 20,000 random valid ones, `tests/test_kinds.py` the probe of the word.
 
+### Dying and rising
+
+`thing <id> corpse ...` for an id that was a `marauder` (the bridge's way of laying it down) plays the four looks K..N of its strip, 120 ms
+(4 steps) each, with the marauder's sprite in the direction it faced when it fell (the corpse line's angle does not turn it); then the
+corpse (`POL5`) stands. `thing <id> marauder ...` for an id that was a corpse plays the same four backwards (N..K) and then the marauder
+stands. A change of mind in the middle goes on from the picture it shows, without a jump. A corpse or a marauder seen first, the monster, the
+bird, loot, a theme with the strip of ten and a program built with `NO_FIGHT=1` show nothing new. No new line, no new capability word (it is part of `fight`).
+In live mode the pictures come from the clock (`things_changed`); once the corpse lies it costs nothing. Code: `die_look`, `thing_place`,
+`commit` in `doomgeneric/pov_control.c`. The four looks were added to the strips of A..J without touching those (rendered `die_1..4` of the
+Blender model; a full new render set differed by 0..33 points a look and would have changed the pictures of the old looks, which `Without` holds byte for byte).
+Tests: `tests/test_fight.py`, `Dying` (the four in order, the angle, rising, repeated lines, a change in the middle, the others, a theme of ten) and `Live`.
+Measured (`tools/measure_fight.py`, no dying in its scenes, noisy machine): 672 x 324 5.7 to 6.4 ms, 1280 x 800 19.4 to 21.2 ms a picture with 20 marauders.
+
 ## Falling
 
 A thing and the camera can stand above or sink below the floor of their cell. The word is `fall` (capability); the lines are `cam <x> <y> <angle> <z>`
@@ -783,7 +796,7 @@ reference `out/old/pov-before-fall`).
   the picture is never more than 0.4 s behind the last line; the floor of a shaft glides 1.2 s, smoothstep, "The field's rim"). A thing seen for the first time
   stands at its z. When a `world` line names another field (the shown level changed) the next `cam` sets the height at once.
 - **The fall look**: a marauder whose z in a line is lower than in its last line shows the strip's tenth picture (`fall`) until 14 steps after that
-  line (the rule "stands" of walking, and it beats fire, hit and walking). Monster, bird, loot and corpse only sink. Needs a theme with the strip of ten.
+  line (the rule "stands" of walking, and it beats fire, hit and walking). Monster, bird, loot and corpse only sink. Needs a theme with the strip of ten (the dying: of fourteen, see "Dying and rising").
 - **Under the floor**: a thing whose feet are under the floor of a **hole** is seen through the hole: its parts above the line where the floor stands at its
   depth are drawn as always, the parts under it only on the points of the hole (`pov_sub_column`, r_things.c), so the rim hides what lies under the floor around
   the hole, and what is drawn clears the hole's points for the levels below (it stands in front of them). Under the floor of any other cell the thing is

@@ -43,8 +43,8 @@ KINDS = {
 # half spread), B wings up, C wings down, D perched (wings folded, on the ground). The program chooses by time and by
 # whether the thing moves (COSMERGON.md, "Own figures"). A kind of several looks is ONE file per direction: the looks side by
 # side in a strip, the table in the private chunk `cFRM`. With the fight (COSMERGON.md, "Walking and fighting") the bird has a
-# fifth look, E attack (the strike), and the marauder ten: A idle, B..G the six pictures of a walking cycle, H fire, I hit, J fall.
-FRAMES = {"bird": 5, "marauder": 10}
+# fifth look, E attack (the strike), and the marauder fourteen: A idle, B..G the six pictures of a walking cycle, H fire, I hit, J fall, K..N the four of its dying (standing to lying).
+FRAMES = {"bird": 5, "marauder": 14}
 
 # The small sprites of a shot, procedural (no template file): sprite `PUFF`, frames A and B the two pictures of the muzzle flash
 # (2 x 2 units at the most, origin in the middle), frame C the one point the trace is coloured from (the program draws the trace

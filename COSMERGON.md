@@ -612,7 +612,7 @@ needs neither Blender nor any picture outside this repository. Without a theme t
   template file; 256 lumps, 1,004.6 kB with the deployables (168 and 341.5 kB before the monster's twelve looks, 136 and 286.5 kB before the marauder's dying) (`BAR1A0`, `FCANA0`, `SMITA0`). A theme PWAD grows from 8,286,919 to 8,425,336 bytes (+138,417; before the bird's looks:
   8,378,052) and now to 8,573,104 (+147,768 for the fight). The theme `wueste` grew from 9,080,512 to 9,135,941 bytes (+55,429) with the four looks of the dying (32 lumps) and to 9,800,457 bytes (+664,516) with the twelve looks of the monster (88 lumps). Two builds are the same bytes.
 - **Sizes** (measured on the renders, outline included; origin at the feet): monster (the cluster on four legs of cos20 #941; before it 3.66 m, 117 x 82 points) 3.25 m high,
-  3.8 m wide from the front (4.4 m at an angle at the widest, its legs splayed), 104 x 121 points in the idle look, lying (look L) 47 points high; marauder 64 points (2.0 m); bird 3.04 m of wing span, 1.27 m high, 98 x 40 points
+  3.8 m wide from the front (4.4 m at an angle at the widest, its legs splayed) and from the side 3.0 m in the idle look (96 points) and 3.7 m in the second look (117 points; the old monster was 3.66 m high), 104 x 121 points in the idle look, lying (look L) 47 points high; marauder 64 points (2.0 m); bird 3.04 m of wing span, 1.27 m high, 98 x 40 points
   (glide; wings up 58 points high, wings down 40, perched 42 high and 35 to 69 wide), its origin at its lowest point, so with the
   lift of 40 units (`s_thing_kind`) it floats from 40 to 81 units over the floor (to 98 with the wings up, plus the swing of 6);
   corpse 61 x 13 points; loot 24 x 19; bomb 26 x 26, mega_bomb 37 x 34, mine 36 x 15 (drawn at twice their true size, see "Deployables"; a theme PWAD is now 8,820,647 bytes with the faces of "Rubble").
@@ -1376,8 +1376,11 @@ lines are taken and only the flare shows (tint, no sun, no sparks).
 
 **Pictures.** Own work of the project (the graphics workshop's renders: `plague_floor`, `plague_cell`, `comet_model`, the sun), reduced by
 `python3 tools/make_effects.py <picture-dir>` to templates of palette indices (`assets/surfaces/plague_{floor,cell}-p{0,1,2}.png`,
-`assets/effects/{comet-*,sun-p*,spark-*}.png`, the format of the figures). The layout has no grey: the plague and the smoke are the tower's
-violet tones, the fire the wall's and the own colour's, so a plague is a violet coat on a sand ground. `make_theme.py` puts them in:
+`assets/effects/{comet-*,sun-p*,spark-*}.png`, the format of the figures). The layout has no grey role and no free index (all 256 are used), so the plague and the smoke take the ramp of
+the hazed navies (`theme_art.I_NAVYF`, indices 226..231: the project's navy mixed towards the horizon, a dusty grey that leans a little to the
+horizon colour of the theme; they are only colours in a texture or a sprite, outside the haze groups), so a plague is a grey coat on a sand ground. The fire is
+the brightest the layout has: the sun disc's near white, the band's gold and the wall's tone (in `wueste` a terracotta, there is no pure
+orange in it; `gelbestadt` and `blaustadt` have an orange own colour). `make_theme.py` puts them in:
 textures `PLX0..2`, `PLY0..2` and flats `PLF0..2` for the plague, the sprite `MISL` A..H for the comet, the lumps `POVSUN0..2` and
 `POVSPK0..2` for the flare. A theme PWAD grows by about 0.4 MB (317,504 bytes of the new lumps and the six patches of the plague faces).
 

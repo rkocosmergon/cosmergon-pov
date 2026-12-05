@@ -565,8 +565,8 @@ def surfaces() -> dict:
         tex[BREAK_NAMES[1]] = rows_y
         tex[BREAK_NAMES[0]] = [bytearray(to_x.get(v2, v2) for v2 in r) for r in rows_y]
     # the grey plague (cos20 #923, COSMERGON.md "Effects"): three creeping phases of a floor and of a wall face (texture PLX/PLY, flat PLF)
-    ids = I_ROLE["tower"]
-    to_x = {ids["y0"]: ids["x0"], ids["y1"]: ids["x1"]}
+    # grey (art.I_NAVYF, see make_effects): the face on x is one step lighter than the face on y
+    to_x = {a: b for a, b in zip(art.I_NAVYF, art.I_NAVYF[1:])}
     for phase in range(3):
         side, _l, _t = figures.read_template(surface_template("plague_cell-p%d" % phase))
         tex["PLY%d" % phase] = [bytearray(r) for r in side]

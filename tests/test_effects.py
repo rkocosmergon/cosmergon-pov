@@ -133,7 +133,7 @@ class Plague(unittest.TestCase):
         got, err = run(CAM + BLOCKS + "".join("plague %d %d 3\n" % (x, y) for x in (28, 29, 30) for y in range(22, 27)) + "next 30\n")
         self.assertEqual(rejected(err), 0)
         self.assertNotEqual(got[-1], base[-1])
-        # the faces are the tower's violet (the layout has no grey): many points of the picture change
+        # the faces are grey (the ramp of the hazed navies): many points of the picture change
         w, h, a = pixels(base[-1])
         _w, _h, b = pixels(got[-1])
         changed = sum(1 for i in range(0, len(a), 3) if a[i:i + 3] != b[i:i + 3])
@@ -276,7 +276,7 @@ class Comet(unittest.TestCase):
 
     def test_the_flash_at_the_level_and_the_head_is_gone(self):
         frames, _e = run(CAM + self.TRACK + "next 230\n")
-        flash = lambda r, g, b: r > 180 and g > 150 and b < 120      # noqa: E731  the gold of the burst
+        flash = lambda r, g, b: abs(r - 232) <= 3 and abs(g - 197) <= 3 and abs(b - 71) <= 3      # noqa: E731  the own gold of the burst (the fireball is white and the band's gold)
         before = count_where(frames[200], flash)
         after = max(count_where(f, flash) for f in frames[211:224])
         self.assertGreater(after, before + 100, "a flash when the head reaches the level")
@@ -329,7 +329,7 @@ class Art(unittest.TestCase):
             grid, _l, _t = figures.read_template(os.path.join(ROOT, "assets", "surfaces", name + ".png"))
             self.assertEqual((len(grid), len(grid[0])), (256, 256))
             used = {v for row in grid for v in row if v is not None}
-            allowed = {art.I_ROLE["tower"][k] for k in ("t0", "t1", "y0", "y1")} | {art.I_ROLE["own"]["t0"]}
+            allowed = set(art.I_NAVYF)           # the grey ramp of the hazed navies: the layout has no grey role and no free index
             self.assertLessEqual(used, allowed)
 
 

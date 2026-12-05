@@ -88,6 +88,8 @@ FOLDER = {"bomb": "hz-bomb", "mega_bomb": "hz-mega_bomb", "mine": "hz-mine"}
 
 
 def target_index(target) -> int:
+    if isinstance(target, int):
+        return target
     return art.I_OUTLINE if target == "navy" else art.I_ROLE[target[0]][target[1]]
 
 

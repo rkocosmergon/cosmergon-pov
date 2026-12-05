@@ -72,6 +72,15 @@ OUTPUT:=$(OUTPUT)-noeffects
 CAPS:=$(CAPS)-noeffects
 endif
 
+# make -f Makefile.headless NO_SHADOWS=1 builds a program without cast shadows (the `shadows` line is an unknown line; the word `shadows` is not in
+# its capabilities; own build directory and binary). Its pictures are those of a program that never had them.
+ifeq ($(NO_SHADOWS),1)
+CFLAGS+=-DPOV_NO_SHADOWS
+OBJDIR:=$(OBJDIR)-noshadows
+OUTPUT:=$(OUTPUT)-noshadows
+CAPS:=$(CAPS)-noshadows
+endif
+
 include pov_sources.mk
 SRC_DOOM = $(POV_CORE) doomgeneric_headless.o
 OBJS += $(addprefix $(OBJDIR)/, $(SRC_DOOM))
@@ -82,7 +91,7 @@ all: $(OUTPUT) $(CAPS)
 
 clean:
 	rm -rf $(OBJDIR)
-	rm -f $(OUTPUT) capabilities capabilities-nofight capabilities-nofall capabilities-nohud capabilities-noeffects
+	rm -f $(OUTPUT) capabilities capabilities-nofight capabilities-nofall capabilities-nohud capabilities-noeffects capabilities-noshadows
 
 # The words of the control lines this build accepts, next to the program: a bridge sends a newer line only
 # when its word is listed (COSMERGON.md, "Capabilities"). tests/test_kinds.py holds the file and the code together.
@@ -132,6 +141,14 @@ $(OBJDIR)/pov_sky.o: pov_sky.c
 	@echo [Compiling $<]
 	$(VB)$(CC) $(CFLAGS) -Wall -Wextra -c $< -o $@
 
+$(OBJDIR)/pov_astro.o: pov_astro.c
+	@echo [Compiling $<]
+	$(VB)$(CC) $(CFLAGS) -Wall -Wextra -c $< -o $@
+
+$(OBJDIR)/pov_shadow.o: pov_shadow.c
+	@echo [Compiling $<]
+	$(VB)$(CC) $(CFLAGS) -Wall -Wextra -c $< -o $@
+
 $(OBJDIR)/%.o: %.c
 	@echo [Compiling $<]
 	$(VB)$(CC) $(CFLAGS) -c $< -o $@
@@ -142,3 +159,7 @@ print:
 capabilities-noeffects: pov_capabilities.txt
 	@echo [Writing $@]
 	$(VB)grep -v -e '^plague$$' -e '^flare$$' -e '^comet$$' pov_capabilities.txt > $@
+
+capabilities-noshadows: pov_capabilities.txt
+	@echo [Writing $@]
+	$(VB)grep -v '^shadows$$' pov_capabilities.txt > $@

@@ -33,6 +33,7 @@ License: GPL-2.0 (see `LICENSE`, unchanged).
 - `tests/test_below.py`, `tools/measure_below.py`: holes in the floor and the levels below them, seen through the holes ("Holes and the levels below").
 - `tests/test_hole_edge.py`, `tools/hole_edge_samples.py`, `assets/surfaces/hole_*`: the pit of a hole, its broken face and the rim of lumps on it ("Holes and the levels below", "The pit, the break and the rim").
 - `tools/make_effects.py`, `assets/effects/`, `assets/surfaces/plague_*`, `tests/test_effects.py`: the grey plague, the comet and the solar flare (cos20 #923, "Effects").
+- `doomgeneric/pov_astro.c`, `doomgeneric/pov_shadow.c`, `tests/test_astro.py`, `tests/test_shadow.py`, `tools/measure_shadows.py`, `tools/shadow_samples.py`: where the sun and the moon stand for a time and a place, and the shadows they cast (cos20 #1039, "The sky and the shadows follow the clock", "Shadows").
 - One upstream change: `doomgeneric/i_system.c` skips the zenity error dialog when
   `POV_NO_ERROR_DIALOG` is defined (set in `Makefile.headless`). The message still goes to stderr.
 
@@ -162,6 +163,9 @@ corner; angles in degrees, 0 = east, counter-clockwise.
 | `next [n]` | draw n frames (default 1) with the state reached so far | 1..1,000,000 |
 | `size <w> <h>` | picture size in points for the next frames, shown 1 : 1 (see "Picture size") | w integer 160..1280, h integer 100..800 |
 | `daytime <minutes>` | time of day in the sender's local time, minutes since midnight; only a theme with a sky reacts ("The sky"); default 720 (noon) | integer 0..1439 |
+| `clock <unix_utc_seconds>` | the time, as seconds since 1970-01-01 UTC: from now on the sun and the moon stand where the astronomy puts them for this time and the place of `place`, the key of the day follows the sun's height, and the shadows have their light ("The sky and the shadows follow the clock"). Without the line everything is as before (`daytime`, the fixed arc, no shadows); capability `clock` | integer 0..4,102,444,800 (the year 2100) |
+| `place <latitude> <longitude>` | where on earth the view is: decimal degrees, north and east positive; default Hamburg, 53.5511 9.9937; only a program with a `clock` shows a difference; capability `clock` | latitude -90..90, longitude -180..180 |
+| `shadows <0\|1>` | the cast shadows off or on (default 1; they need a `clock`); capability `shadows` | 0 or 1 |
 | `clouds <seconds>` | the world time of the clouds; only a theme with a sky reacts | integer 0..10,000,000 |
 | `world <cube_x> <cube_y> <cube_z> <level> <dim>`, `cube <id> <cube_x> <cube_y> <cube_z> <dim>`, `nocube <id>` | where the field lies in the world and the neighbour cubes ("The sky") | see there |
 | `origin <x> <y>` | world coordinates of cell 0, 0 of the window (default 0 0); the look of a cell follows its world position (see "Themes"). The cell lines keep using window coordinates | x, y integers within +-1,000,000 |
@@ -239,6 +243,8 @@ The file `capabilities` next to the program (built by `make -f Makefile.headless
 | `own` | kind `own`, row character `O` |
 | `origin` | `origin <x> <y>` |
 | `daytime` | `daytime <minutes>` |
+| `clock` | `clock <unix_utc_seconds>`, `place <latitude> <longitude>` ("The sky and the shadows follow the clock") |
+| `shadows` | `shadows <0\|1>` ("Shadows"); a program built with `NO_SHADOWS=1` lacks the word |
 | `clouds` | `clouds <seconds>` |
 | `world` | `world`, `cube`, `nocube` |
 | `kinds` | the thing kinds `monster`, `bird`, `corpse` |
@@ -961,7 +967,7 @@ Palette budget: 172..251 of 256 (48 field, 6 clouds, 6 hazed navies, 20 cubes).
 Bands (16 flat colours of 3 degrees), stars (240, fixed to the world, 1 to 2 points, only at night), the sun (06:00 to 19:00) or the
 moon (19:00 to 06:00, a crescent); then cubes and clouds with depth. Sun and moon: a disc of angular radius 4.5 / 3.6 degrees
 at `(cx - f tan(d), cy - f tan(el) / cos(d))`, radius `f tan(r)` points, round at every shape (320 x 200, 672 x 324, 1280 x 640,
-1280 x 800 are a test); the arc is simple, not astronomy: elevation `21 sin(pi p)` (higher is never in the picture: no pitch,
+1280 x 800 are a test); (without a `clock`; with one the discs stand where the astronomy puts them, "The sky and the shadows follow the clock") the arc is simple, not astronomy: elevation `21 sin(pi p)` (higher is never in the picture: no pitch,
 a half angle of 25.7 degrees at 672 x 324), azimuth east at the rise through south to west at the set. The border wall hides
 everything under 8.7 degrees: the sun is over it from about 07:45 to 17:15, the moon from about 20:30 to 04:30.
 
@@ -975,6 +981,8 @@ second at 320 x 200, 0.7 to 1.1 at 672 x 324, 1.9 to 3.3 at 1280 x 800** (comput
 `tests.test_sky.Live`).
 
 ### The time of day (the bridge's part)
+(With the line `clock` the palette follows the sun's height instead of this minute: "The sky and the shadows follow the clock".)
+
 The program has no clock and no time zone knowledge. The sender (the SDK's bridge) sends **`daytime <minutes>`** with
 the local time it chose (default Europe/Berlin, the user may choose another zone), minutes since midnight 0..1439.
 **Once a minute is enough** (and once at the start); the palette is mixed for that minute. Optionally `clouds
@@ -1005,7 +1013,74 @@ pair: day 51.0 (wueste), 37.9 (gelbestadt), 33.9 (blaustadt); lowest over the da
 of the weakest pair on the hour: 12.9 to 16.7 (A), 9.2 to 11.9 (B), 4.8 to 7.4 (C: ground and tower are pale
 blue-grey at night, 4.8; the theme C was weak in the day too, 7.2).
 
+### The sky and the shadows follow the clock
+
+cos20 #1039. Until now the sky knew neither the place nor the date: a fixed arc `21 sin(pi p)` between 06:00 and 19:00 and a palette by the
+hour. With the line `clock` the sky is the real one, and everything else is derived from it: the discs, the light of the day, the eruption's
+sun and the shadows. Without `clock` nothing changes, byte for byte (`tests.test_astro.Lines`: eight pictures of the program before, in three
+themes and without one, the build with `NO_SHADOWS=1` the same).
+
+**Axes.** The world's axes of "Lines" hold here as everywhere: **0 degrees is east, angles run counter-clockwise, north is 90, west 180, south 270.**
+NOAA's azimuth runs from the north, clockwise; `pov_astro.c` returns `az = 90 - az_NOAA` (mod 360). So the sun at noon in Hamburg stands at 270,
+at noon in Sydney at about 90. A shadow runs along `az + 180`.
+
+**The place.** `place <lat> <lon>`; Hamburg (53.5511 N, 9.9937 E) until a line says another. The program has no clock and no time zone: the sender
+sends `clock` (once at the start, then once a minute is enough) and the place. The clock does not run by itself, not in live mode either.
+`daytime` still works without a `clock`; with one it is ignored (there is no line to go back).
+
+**The sun** (`POV_AstroSun`): the algorithm of the NOAA Global Monitoring Laboratory's solar calculator ("Solar Calculation Details"), which is
+Jean Meeus, *Astronomical Algorithms*, 2nd ed., chapter 25 (low accuracy): geometric mean longitude and anomaly, equation of the centre, apparent
+longitude, obliquity, declination, equation of time, true solar time, hour angle, `sin el = sin(lat) sin(dec) + cos(lat) cos(dec) cos(H)`. No
+refraction (0.5 degrees at the horizon, under 0.05 above 8.7 degrees, where only a shadow is cast). Measured: against Meeus example 25.a (13
+October 1992: right ascension 198.38083, declination -7.78507, distance 0.99766) within 0.0005 degrees; against the NOAA spreadsheet written
+out a second time in Python (`tests/test_astro.py`; the arc cosine for the azimuth where the C code uses the arc tangent) in 240 times at five places
+(Hamburg, Sydney, 0/0, Reykjavik, Tierra del Fuego) within 1e-9 degrees (it is the same algorithm twice; the check is that the C code does what the
+algorithm says, the published example that the algorithm is right), plausibility in Hamburg: 21 June 13:25 CEST **59.9 degrees**, 21 December 12:10
+CET **13.0 degrees**, solar noon at azimuth 270. The contract is 0.5 degrees.
+
+**The moon** (`POV_AstroMoon`): Meeus chapter 47, the periodic terms of longitude (31), latitude (28) and distance cut to the terms over about 0.01
+degree, plus the three additive terms, the eccentricity factor `E`, the main term of the nutation; then chapter 13 (equatorial coordinates), chapter 12
+(sidereal time) and **chapter 40 (the parallax): the observer is not at the centre of the earth**, which moves the moon by up to 0.95 degrees; the phase
+from chapter 48: elongation, phase angle `i`, lit share `(1 + cos i) / 2`. UT is taken for the dynamical time (about a minute: 0.01 degrees).
+Measured: against Meeus example 47.a (12 April 1992 0h TD: longitude 133.167265, latitude -3.229126, distance 368409.7 km) 133.167504, -3.227094,
+368428.3 km (0.0002 and 0.002 degrees, 19 km); azimuth and elevation against the moon's vector minus the observer's on the WGS84 ellipsoid,
+rotated into the horizon (a second derivation of the parallax, 120 times at three places) within 0.0002 degrees; the phase at the new moon of 18
+February 1977 (Meeus 49.a) under 0.2 percent lit, at the lunar eclipse of 15 June 1973 over 99.5 percent, at the first quarter of December 2026
+about a half. The contract is 1 degree.
+
+**The key of the day by the sun's height.** The 11 key palettes and their integer mix are as they were (`POV_SkyPalette`, `tools/theme_day.palette_at`:
+unchanged, held against each other by `tests.test_sky`). Only the way to a minute is new: the height of the sun (and whether it is before or after its
+noon) chooses a virtual minute, and `POV_SkyPalette` mixes that. Table (`pov_sky.c: POV_SkySunMinute`, `tools/theme_day.minute_of_sun`; linear between
+the rows, rounded half up, under the first row and over the last the key stands):
+
+| Sun | Before its noon | After its noon |
+|---|---|---|
+| -12 degrees | minute 270, night | 1275, night |
+| -6 | | 1200, dusk |
+| 0 | 360, dawn | 1130, sunset |
+| 10 | 450, morning | 1080, evening |
+| 25 | 600, day | 960, day |
+
+So the palette follows the sun, not the hour: the summer noon (60 degrees) is the day, the winter noon (13 degrees) a mix of morning and day;
+a day that never gets high stays warm. The stars show when the key says so (as before, `stars` of the key).
+
+**The discs.** The sun (angular radius 4.5 degrees, as before) and the moon (3.6) stand at their azimuth and elevation, at
+`(cx - f tan(d), cy - f tan(el) / cos(d))` with `d` the azimuth against the view. Both can be in the sky at the same time. Higher than the picture
+reaches (no pitch: 25.7 degrees at 672 x 324) they are not seen; the border wall (8.7 degrees) covers what is under it, as before. The moon is drawn as
+its phase: a point of the disc with the normal `(u, v, sqrt(1 - u^2 - v^2))` is lit when `s sin(i) + sqrt(1 - u^2 - v^2) cos(i) > 0`, `s` the part
+of `(u, v)` along the direction to the sun on the picture; that direction is the position angle at the moon in the horizon's frame (right =
+`-sin(dAz) cos(el_sun)`, up = `cos(el_moon) sin(el_sun) - sin(el_moon) cos(el_sun) cos(dAz)`). A new moon is not drawn, a crescent is a crescent
+with its bright side towards the sun. Measured (`tests.test_astro.Bodies`): the sun's centre within 2 points of the projection of the NOAA place at
+672 x 324, the lit share of the moon within 8 percent of the computed one in four phases, the direction of the bright side within 12 degrees.
+
+**The eruption's sun** (`flare`, "Effects") is THE sun with a clock: its disc stands at the real azimuth and elevation (before: 50 and 17 degrees);
+under the horizon there is none, only the tint.
+
+**Not done, as it is:** refraction; ΔT; the sun's and the moon's size (the discs are 17 times the real width, as before); a clock that runs by itself;
+a way back to `daytime`.
+
 ### Samples
+    python3 tools/shadow_samples.py [--out DIR]   # out/muster-schatten/: Hamburg on 21 June and 21 December, the full moon, the top views ("Shadows")
     python3 tools/theme_samples.py --sky      # out/muster-himmel/: A and B, 672x324 and 1280x640 (tools/sky_samples.py)
 
 `tageslauf-<A|B>-<size>.png` (06:00 08:00 12:00 16:00 18:30 20:00 23:00 03:00, the view towards the sun or moon, eight
@@ -1034,6 +1109,80 @@ the zone has 17.95 MB free of 24 (19.34 before).
 `test_sky`: the time of day (lines, palettes, contrast), the sun round, live drift, outline. `test_world`: the lines, clouds
 against the perspective (size, place, lower edge a row in 3 shapes x 2 directions x 3 places, size by distance, parallax by a
 step and by the wind), one sky for all cubes, cubes against their corners, depth order, the haze in flat steps, the haze contrast.
+
+## Shadows
+
+cos20 #1039, package P3. With a `clock` the sun and the moon throw shadows: of the walls, the blocks, the towers and the bunks' rim, and of every
+thing (a marauder, a monster, a bird, the small ones too). Shadows are drawn by `pov_shadow.c`; the line `shadows 0|1` turns them off and on (default
+on), the build `make -f Makefile.headless NO_SHADOWS=1` (own directory, binary `cosmergon-pov-headless-noshadows`, `capabilities-noshadows` without
+the word `shadows`) has no shadow code at all: `tests.test_shadow.Switch` holds that it draws, with a clock, what the full build draws after
+`shadows 0`, and, without a clock, the pictures of the program before. A program without a `clock` has no shadow (no light).
+
+**Geometry.** The light comes from the sun if it stands at least 8.7 degrees over the horizon, else from the moon if it does, and its lit share
+is over 5 percent, else there is none (the border wall of the window is 512 units high at 3072 and hides what is lower: `POV_SH_WALL_EL`, the
+eye is 41). A body of height `h` throws a shadow of length `h / tan(el)` away from the light (azimuth + 180): the shadow of a prism is the convex
+hull of its footprint and the footprint moved by that vector `v` (Minkowski sum of the square and the segment); the same construction as the iso
+view's (`schatten.js`, #501). The map is built as its dual: **a map of the window from above, 8 texels to a cell edge (16 units)**, and a texel is dark
+when, going from its centre towards the light in steps of 8 units, the height of what stands over the cell beneath the ray is above `floor + d tan(el)`
+at distance `d`. That is the same set (a prism has vertical faces, so the ray is blocked exactly where the hull lies), it handles every body in one
+pass (a wall, a block, a tower, the tops of lower blocks as bodies of their own height over their floor), and it needs no list of polygons. The cells
+come from the sectors every picture (`sectors[].floorheight`; a bunk (ceiling under the sky) or a shaft portal stands as high as the rim, 128, and its floor is
+always dark: a roof is over it). The map is built again when a cell has changed or the light has moved by more than 0.25 degrees (`LIGHT_MOVE`);
+`stderr` ends with `shadow: maps=<n>` (how many times, only when it was built). A block that rises changes in every picture of its rise: the map is built
+in each of them. **The map is 8 to a cell, not 4 (the plan: a quarter cell):** a texel of a quarter cell is 32 units, a metre; at three cells' distance
+a step in the shadow's edge is 28 points wide at 672 (and the edge of a diagonal shadow is all steps); 16 units halves it. The price is the build, 16 ms
+(measured, 672 x 324 scene below), once for a sun that moves by a quarter of a degree (a minute) and not at all for a camera or a thing that moves.
+
+**Things** (`POV_ShadowThing`, every picture, into a copy of the map): a cylinder is the hull of two discs, the foot disc moved by `z_bottom / tan(el)` and
+the head disc by `z_top / tan(el)` (a capsule), so the shadow starts at the feet and a body in the air (a bird 40 units up, a marauder at `thing ... z`) throws
+it displaced. Radius and height per kind (`s_thing_body`, from "Own figures", "Sizes"): marauder 24 x 64, loot 10 x 19, monster 46 x 104, bird 38 x 41 (over
+its lift), corpse 28 x 13, bomb 14 x 26, mega_bomb 19 x 34, mine 20 x 15. The radius is the half width of the figure's silhouette on the ground, not the
+body's (19 and 29 for marauder and monster): at the grazing view of the eye (41 units up) a capsule of the body's radius was a blade four points thick. A thing's shadow falls on the floor it stands on (the texels of cells with that
+floor height), not on the next one.
+
+**The floor** takes its darker tone where the map is dark: in `R_MapPlane` a floor in view (`pov_shadow_plane`: the plane under the eye, not a hole, not
+in a level below: those have no shadows) is drawn in runs of lit and dark texels by `POV_ShadowSpan` (the position of a pixel is a world place: the flat's
+`xfrac` and `-yfrac`), each run with the colormap table or its shadow table. The shadow table is the theme's (lump `POVSHD`, `tools/make_theme.py:
+povshd_lump`): every table of the COLORMAP with the ground's colours (the ground, its two tints, and the three steps of haze) replaced by four
+**indices of the ground in shadow**. **The palette of the themes has no free index** (the bunk's field has 36..39, 155 and 252..255): the four are twins
+that no picture draws, the three of the pale ground tint (it has no lines) and the core twin of the cell's top (`theme_art.I_SHADOW`, held by
+`tests.test_shadow.Palette`: no flat, no texture uses them); they are excluded where a twin is a line (the navy in the palette, `POVINK`) and are one
+surface with the ground in the outline pass (no line between lit and dark ground). Colour: the ground times 0.60 in every channel (the same hue, darker: a
+first try with a cool tint (0.55, 0.60, 0.80) turned sand into grey; `tests.test_shadow.Palette` holds hue and lightness in all 11 keys and three themes), and hazed at each step
+like the ground (`theme_day` makes it for every key, so a shadow in the dusk is a dusk shadow). Without a theme (or a theme without `POVSHD`): the table six
+rows darker of Doom's light tables. **Moon:** the engine mixes the four colours back towards the lit ground by 0.6 times the moon's lit share
+(`shadow_palette` in `pov_control.c`; the key palettes hold the sun's shadow): a full moon throws 60 percent of the sun's, a half moon 30, none at a new moon.
+
+**Walls.** A face (a seg) that looks away from the light takes the darker tone of its colour, one that looks at it the lighter one. Every role has the two
+tones already (the x faces `x0`, `x1` and the y faces `y0`, `y1`, the y the darker); until now they were bound to the axis, now to the light: `POV_ShadowSegSetup`
+takes the seg's normal `(dy, -dx)` against the light's direction; over 0.05 it looks at the light (a y face takes the x tone), under -0.05 away (an x face
+takes the y tone), else it stays. Two more tables of `POVSHD` (the colours of the faces and their haze steps; the shadow lump has 784 bytes). No new colour is needed
+(and no more is free). Not done: shadows on the faces (a tower's on a wall).
+
+**Not done, as it is:** the levels below a hole have no shadow; the tops of blocks and of towers do not take a darker tone (the map knows a lower block's top is
+shadowed, but only the ground has a shadow colour); sprites are not shaded; a thing's shadow does not climb a wall; a wall's shade is by the seg and not by the pixel.
+
+### Measured (`python3 tools/measure_shadows.py`, the scene of `tools/measure_size.py` and four creatures, theme `wueste`, 400 pictures, 5 runs, ms a picture without writing it)
+
+| Size | A no clock | B clock, `shadows 0` | C clock, shadows | D the moon | E sun moves every picture |
+|---|---|---|---|---|---|
+| 672 x 324 | 4.63 | 4.63 | 4.95 (**+7.0 percent against B**) | 4.97 (+7.4) | 20.54 (the map is built every time, 15.9 ms) |
+| 1280 x 800 | 18.16 | 18.11 | 19.62 (+8.4) | 19.48 (+7.6) | 33.96 |
+
+The bound of the plan, +15 percent at 672 x 324, holds with 8 points to spare; the new sky itself costs nothing (B against A). A program without a theme has no
+shadow tone beyond the rows and costs the same per pixel.
+
+### Samples and tests
+    python3 tools/shadow_samples.py [--out DIR]    # Hamburg 21.06. and 21.12. 08:00, 12:00, 17:00 (the winter day also 11:00, 13:30), the full moon of 1 April 23:00, the top views
+    python3 -m unittest tests.test_astro tests.test_shadow
+
+`tools/shadow_samples.py` writes the pictures and **the top views** that measure direction and length: the shadow pixels of a tower, taken back to places on the ground
+(the camera's height and the focal length give the distance of a row), over the hull the sun's azimuth and elevation say. `tests.test_astro`: the sun and the moon
+against NOAA, Meeus and a derivation by vectors, the lines (18 of them, 16 bad), the pictures of the program before (hashes), the key of the day by the height of the sun
+(table and picture), the discs where the astronomy puts them, the moon's phase and its bright side. `tests.test_shadow`: the line, the capability, the build
+without shadows, direction and length of the shadow of a tower, a block and a wall at three times (every shadow pixel inside the hull, 95 percent of the floor of the hull in view
+dark, none beyond it), a marauder's feet, a thing in the air, the monster's size, every kind of thing, no shadow under 8.7 degrees and none at the new moon, the moon's weaker
+tone, the rule for the map's build, the faces' tones, the palette.
 
 ## Rise and sink (package P8)
 

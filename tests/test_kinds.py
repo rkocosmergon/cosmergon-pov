@@ -120,6 +120,8 @@ class Capabilities(unittest.TestCase):
         "plague": "plague 3 3 3\nplague 4 3 1\nplague 5 3 2\nplague 3 3 0\n",
         "flare": "flare 1000\nflare 1\nflare 0\n",
         "comet": "comet c1 -4 52 8 10 10 0 6000\ncomet c1 -4 52 8 11 10 0 6000\ncomet c1 end\ncomet nothing end\n",
+        "clock": "clock 0\nclock 1782041100\nclock 4102444800\nplace 53.5511 9.9937\nplace -90 -180\nplace 90 180\n",
+        "shadows": "shadows 0\nshadows 1\n",
         "kinds": "thing 1 monster 5 5 0\nthing 2 bird 6 5 0\nthing 3 corpse 7 5 0\nthing 4 marauder 8 5 0\nthing 5 loot 9 5 0\n",
     }
 

@@ -40,6 +40,22 @@ void POV_SkyNoCube(int id);
 // True when a cloud has moved a whole point since the picture drawn last (live mode draws only then).
 int POV_SkyDirty(void);
 
+// The clock (`clock` and `place` lines, COSMERGON.md "The sky and the shadows follow the clock"): with it the sun and the moon stand
+// where the astronomy puts them for a time and a place, the day's palette is chosen by the sun's height, and the shadows have
+// their light. Without it the sky is the old one (`daytime`, the fixed arc). Works without a theme (the sky itself only with one).
+typedef struct
+{
+    int on;                                   // a `clock` line has come
+    double sun_az, sun_el;                    // world axes: 0 = east, counter-clockwise (north 90), degrees
+    int sun_rising;
+    double moon_az, moon_el, moon_lit, moon_phase;      // lit: share of the disc 0..1; phase: angle sun-moon-earth (0 full, 180 new)
+} pov_bodies_t;
+void POV_SkySetClock(double unix_s);
+void POV_SkySetPlace(double lat, double lon);
+const pov_bodies_t *POV_SkyBodies(void);
+// The key of the day (a minute 0..1439 of the palettes of `POV_SkyPalette`) that the sun's height and side choose; tools/theme_day.minute_of_sun.
+int POV_SkySunMinute(double el, int rising);
+
 // Once per picture, before the planes (needs viewangle and the view size).
 void POV_SkyBegin(void);
 // One sky column: rows yl..yh of column x.

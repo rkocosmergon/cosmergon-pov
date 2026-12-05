@@ -180,6 +180,7 @@ def build_palette(theme: dict) -> list[tuple[int, int, int]]:
     for small, fleck in art.FLECK_OF_SMALL.items():
         pal[small] = pal[fleck]
         pal[art.SMALL_TWIN[small]] = NAVY
+    add_shadow(pal, theme, hor)        # after the twins: it takes four of them (theme_art.I_SHADOW)
     for index, rgb in field_art.COLOURS.items():       # the bunk's field shines: the same in every light, in every theme
         pal[index] = rgb
     return pal
@@ -207,6 +208,47 @@ def add_haze(pal, theme, hor) -> None:
     for level in range(4):
         for tone, rgb in tones.items():
             pal[art.i_cube(level, tone)] = haze(rgb, hor, CUBE_S[level], theme)
+
+
+SHADOW_MUL = (0.60, 0.60, 0.60)        # the ground in the sun's shadow: the same hue, darker (a uniform factor keeps the hue)
+
+
+def shadow_of(rgb):
+    return tuple(round(c * m) for c, m in zip(rgb, SHADOW_MUL))
+
+
+def add_shadow(pal, theme, hor) -> None:
+    """The ground in shadow at the four steps of haze (theme_art.I_SHADOW): the shadow of the ground colour, hazed like it."""
+    dark = shadow_of(pal[I_GROUND])
+    pal[art.I_SHADOW[0]] = dark
+    for level in range(1, art.FOG_LEVELS + 1):
+        pal[art.I_SHADOW[level]] = haze(dark, hor, FIELD_S[level - 1], theme)
+
+
+def povshd_lump() -> bytes:
+    """Lump POVSHD (pov_shadow.c): version 1; the four palette indices of the ground in shadow, the four of the lit ground; then three maps
+    of 256 bytes over the colours a COLORMAP table gives: the floor in shadow (the ground, its tints and its haze steps become the
+    shadow), a face of the x kind seen from the dark side (its tone becomes the y tone of its role: the darker one) and a face of the y
+    kind seen from the light (the x tone: the lighter one). The hazed indices go to the hazed index of the other face at the same step."""
+    floor = list(range(256))
+    for i in (I_GROUND, I_GROUND_SHADE, I_GROUND_LIGHT):
+        floor[i] = art.I_SHADOW[0]
+    for level in range(1, art.FOG_LEVELS + 1):
+        floor[art.i_fog(0, level)] = art.I_SHADOW[level]
+    dark, light = list(range(256)), list(range(256))
+    group = {name: g for g, (name, _members, _orient) in enumerate(art.FOG_GROUPS)}
+    pairs = [(art.I_ROLE[r]["x0"], art.I_ROLE[r]["y0"], r + "-x", r + "-y") for r in art.ROLES]
+    pairs += [(art.I_ROLE[r]["x1"], art.I_ROLE[r]["y1"], None, None) for r in art.ROLES]
+    pairs += [(art.I_BAND["x"], art.I_BAND["y"], "band-x", "band-y")]
+    for x, y, gx, gy in pairs:
+        dark[x] = y         # looking away from the light: the darker tone
+        light[y] = x        # looking at it: the lighter one
+        if gx is not None:
+            for level in range(1, art.FOG_LEVELS + 1):
+                dark[art.i_fog(group[gx], level)] = art.i_fog(group[gy], level)
+                light[art.i_fog(group[gy], level)] = art.i_fog(group[gx], level)
+    return (b"POVH" + bytes([1, 0, 0, 0]) + bytes(art.I_SHADOW) + bytes([I_GROUND] + [art.i_fog(0, k) for k in (1, 2, 3)])
+            + bytes(floor) + bytes(dark) + bytes(light))
 
 
 def playpal(pals) -> bytes:
@@ -242,6 +284,8 @@ def povfog_lump() -> bytes:
     for g in range(len(art.FOG_GROUPS)):
         for level in range(1, art.FOG_LEVELS + 1):
             line[art.i_fog(g, level)] = art.I_NAVYF[FIELD_NAVYF[level - 1]]
+    for level in range(1, art.FOG_LEVELS + 1):      # the ground in shadow carries the line of the lit ground at its step
+        line[art.I_SHADOW[level]] = art.I_NAVYF[FIELD_NAVYF[level - 1]]
     for level, (fill, shd) in art.I_CLOUD_FOG.items():
         line[fill] = line[shd] = art.I_NAVYF[CLOUD_NAVYF[level - 1]]
     for level in range(4):
@@ -636,6 +680,8 @@ def theme_lump() -> bytes:
     for base, trio in art.TW.items():    # a line counts as the surface it lies in
         for twin in trio:
             cls[twin], rank[twin] = cls[base], rank[base]
+    for i in art.I_SHADOW:               # (four twins that no picture draws are the ground in shadow: no line between it and the lit ground)
+        cls[i], rank[i] = I_GROUND, 1
     for small, fleck in art.FLECK_OF_SMALL.items():      # and a small fleck as its fleck (and so as its surface)
         for i in (small, art.SMALL_TWIN[small]):
             cls[i], rank[i] = cls[fleck], rank[fleck]
@@ -649,6 +695,8 @@ def povink_lump() -> bytes:
     repl, floor = bytearray(256), bytearray(256)
     for base, trio in art.TW.items():
         for twin in trio:
+            if twin in art.SHADOW_RESERVED:
+                continue
             repl[twin], floor[twin] = base, art.ORIENT_OF[base] == "floor"
     for small, twin in art.SMALL_TWIN.items():
         repl[twin], floor[twin] = small, art.ORIENT_OF[art.FLECK_OF_SMALL[small]] == "floor"
@@ -722,6 +770,7 @@ def build_theme(name: str, fog: float | None = None, clouds=None) -> list[tuple[
         ("POVCLS", sky_art.sprite_lump()),
         ("POVSTR", sky_art.stars_lump()),
         ("POVFOG", povfog_lump()),
+        ("POVSHD", povshd_lump()),
         ("PLAYPAL", playpal(pals)),
         ("COLORMAP", colormap(pal)),
     ]

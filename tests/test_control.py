@@ -88,10 +88,10 @@ def engine_env(out, live=False, every=1):
 # Upstream behaviour that every frame shows, independent of the input (reported in COSMERGON.md):
 #  - left shift of negative values (benign with gcc, formally undefined), many places
 #  - r_draw.c:659-662 and 846-849 (R_DrawSpan, R_DrawSpanLow): span position shift wraps on purpose
-#  - r_plane.c:492-502 reads top[-1] / top[1280]: the pad entries around visplane_t.top/bottom (r_defs.h;
+#  - r_plane.c:505-515 reads top[-1] / top[1280]: the pad entries around visplane_t.top/bottom (r_defs.h;
 #    upstream: top[320] of type byte)
 UPSTREAM_UBSAN = re.compile(r"left shift of negative value|^r_draw\.c:(659|66[0-2]|84[6-9]):\d+: runtime error: left shift"
-                            r"|^r_plane\.c:(49[2-9]|50[0-2]):\d+: runtime error: index -?\d+ out of bounds for type "
+                            r"|^r_plane\.c:(50[5-9]|51[0-5]):\d+: runtime error: index -?\d+ out of bounds for type "
                             r"'(byte \[320\]|short unsigned int \[1280\])'")
 
 

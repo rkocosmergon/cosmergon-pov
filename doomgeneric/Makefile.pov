@@ -72,6 +72,14 @@ $(OBJDIR)/pov_sky.o: pov_sky.c
 	@echo [Compiling $<]
 	$(VB)$(CC) $(CFLAGS) -Wall -Wextra -c $< -o $@
 
+$(OBJDIR)/pov_astro.o: pov_astro.c
+	@echo [Compiling $<]
+	$(VB)$(CC) $(CFLAGS) -Wall -Wextra -c $< -o $@
+
+$(OBJDIR)/pov_shadow.o: pov_shadow.c
+	@echo [Compiling $<]
+	$(VB)$(CC) $(CFLAGS) -Wall -Wextra -c $< -o $@
+
 $(OBJDIR)/%.o: %.c
 	@echo [Compiling $<]
 	$(VB)$(CC) $(CFLAGS) -c $< -o $@

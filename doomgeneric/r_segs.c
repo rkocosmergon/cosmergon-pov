@@ -23,6 +23,7 @@
 
 
 
+#include "pov_shadow.h"   // cosmergon-pov
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -286,6 +287,11 @@ void R_RenderSegLoop (void)
 		index = MAXLIGHTSCALE-1;
 
 	    dc_colormap = walllights[index] + R_FogRow(rw_scale);
+	    // cosmergon-pov: a face that looks away from the light (or towards it) takes the darker (the lighter) tone of its colour
+#ifndef POV_NO_SHADOWS
+	    if (pov_wall_shade)
+		dc_colormap = (lighttable_t *) POV_ShadowWallMap (dc_colormap);
+#endif
 	    dc_x = rw_x;
 	    dc_iscale = (0xffffffffu / (unsigned)rw_scale) * (unsigned)dmul;
 	}
@@ -451,6 +457,10 @@ R_StoreWallRange
         pov_wall_id = (unsigned short)(1 + (((coord >> 7) * 2 + horizontal) * 2 + back));
         ds_p->povid = pov_wall_id;
     }
+    // cosmergon-pov: which way the face looks, for the light of the shadows
+#ifndef POV_NO_SHADOWS
+    POV_ShadowSegSetup (curline->v2->x - curline->v1->x, curline->v2->y - curline->v1->y);
+#endif
     rw_stopx = stop+1;
     
     // calculate scale at both ends and step

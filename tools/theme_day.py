@@ -18,6 +18,8 @@ The night is blue, not dark: the multiply is at least 0.66.
 
 from __future__ import annotations
 
+import math
+
 # (minute of the day, section). The last key repeats the first (the minute 1440 = 0).
 KEYS = [(0, "night"), (270, "night"), (360, "dawn"), (450, "morning"), (600, "day"), (960, "day"),
         (1080, "evening"), (1130, "sunset"), (1200, "dusk"), (1275, "night"), (1440, "night")]
@@ -72,6 +74,27 @@ def section_theme(theme: dict, sec: str) -> dict:
     out["moon"] = MOON
     out["stars"] = s["stars"]
     return out
+
+
+# The key of the day that the sun's height chooses once the program has a clock (`clock` line): the palettes stay those of KEYS, only the way to
+# them is the height of the sun instead of the hour. (height in degrees, minute of the key) before the sun's noon and after it; the same
+# numbers as `s_rise_*`, `s_set_*` in doomgeneric/pov_sky.c, and the same rounding.
+RISE_KEYS = ((-12.0, 270), (0.0, 360), (10.0, 450), (25.0, 600))        # night, dawn, morning, day
+SET_KEYS = ((-12.0, 1275), (-6.0, 1200), (0.0, 1130), (10.0, 1080), (25.0, 960))     # night, dusk, sunset, evening, day
+
+
+def minute_of_sun(el: float, rising) -> int:
+    """The minute (a key or between two keys) whose palette the sun at height `el` has; `rising` before the sun's noon."""
+    keys = RISE_KEYS if rising else SET_KEYS
+    if el <= keys[0][0]:
+        return keys[0][1]
+    if el >= keys[-1][0]:
+        return keys[-1][1]
+    i = 0
+    while el > keys[i + 1][0]:
+        i += 1
+    (e0, m0), (e1, m1) = keys[i], keys[i + 1]
+    return int(math.floor(m0 + (m1 - m0) * (el - e0) / (e1 - e0) + 0.5))
 
 
 def key_palettes(theme: dict, build_palette) -> list[list[tuple[int, int, int]]]:

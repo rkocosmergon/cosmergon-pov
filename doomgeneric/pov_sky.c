@@ -33,6 +33,7 @@
 #include "w_wad.h"
 #include "z_zone.h"
 
+#include "pov_astro.h"
 #include "pov_sky.h"
 
 extern byte *ylookup[];       // r_draw.c
@@ -127,7 +128,70 @@ static int s_star_y[MAX_STARS * 3], s_star_next[MAX_STARS * 3];
 static int s_nstar_entries = 0;
 
 int POV_SkyActive(void) { return s_on; }
-int POV_SkyMinute(void) { return s_minute; }
+// The clock (see pov_sky.h)
+static pov_bodies_t s_bodies;
+static double s_clock = 0.0, s_lat = POV_ASTRO_LAT_DEFAULT, s_lon = POV_ASTRO_LON_DEFAULT;
+static int s_clock_minute = 720;                  // the key of the day the sun's height chooses
+
+// Keys of the day by the sun's height (degrees), one table for each side of the sun's noon. Same numbers in tools/theme_day.py.
+static const double s_rise_el[4] = { -12.0, 0.0, 10.0, 25.0 };
+static const int    s_rise_min[4] = { 270, 360, 450, 600 };               // night, dawn, morning, day
+static const double s_set_el[5] = { -12.0, -6.0, 0.0, 10.0, 25.0 };
+static const int    s_set_min[5] = { 1275, 1200, 1130, 1080, 960 };       // night, dusk, sunset, evening, day
+
+int POV_SkySunMinute(double el, int rising)
+{
+    const double *e = rising ? s_rise_el : s_set_el;
+    const int *m = rising ? s_rise_min : s_set_min;
+    const int n = rising ? 4 : 5;
+    int i;
+
+    if (el <= e[0])
+    {
+        return m[0];
+    }
+    if (el >= e[n - 1])
+    {
+        return m[n - 1];
+    }
+    for (i = 0; el > e[i + 1]; i++)
+    {
+    }
+    return (int)floor(m[i] + (m[i + 1] - m[i]) * (el - e[i]) / (e[i + 1] - e[i]) + 0.5);
+}
+
+static void clock_update(void)
+{
+    pov_bodies_t *b = &s_bodies;
+    double lit, phase;
+
+    POV_AstroSun(s_clock, s_lat, s_lon, &b->sun_az, &b->sun_el, &b->sun_rising);
+    POV_AstroMoon(s_clock, s_lat, s_lon, &b->moon_az, &b->moon_el, &lit, &phase);
+    b->moon_lit = lit;
+    b->moon_phase = phase;
+    s_clock_minute = POV_SkySunMinute(b->sun_el, b->sun_rising);
+}
+
+void POV_SkySetClock(double unix_s)
+{
+    s_clock = unix_s;
+    s_bodies.on = 1;
+    clock_update();
+}
+
+void POV_SkySetPlace(double lat, double lon)
+{
+    s_lat = lat;
+    s_lon = lon;
+    if (s_bodies.on)
+    {
+        clock_update();
+    }
+}
+
+const pov_bodies_t *POV_SkyBodies(void) { return &s_bodies; }
+
+int POV_SkyMinute(void) { return s_bodies.on ? s_clock_minute : s_minute; }
 
 static const unsigned char *lump_data(const char *name, int size)
 {
@@ -650,11 +714,75 @@ static void disc_rows(double sx, double sy, double r, int x, int *lo, int *hi)
     }
 }
 
+// The moon in clock mode: where its disc stands, and how it is lit (the bright limb faces the sun).
+static int s_moon_on = 0;
+static double s_moon_sx, s_moon_sy, s_moon_r, s_moon_dx, s_moon_dy, s_moon_sin_i, s_moon_cos_i;
+static int s_m0[POV_MAX_W], s_m1[POV_MAX_W];
+
+// Screen place of a body at world azimuth az and elevation el (degrees): 0 when it is behind the view.
+static int project_body(const frame_t *fr, double az, double el, double *sx, double *sy)
+{
+    const double delta = remainder((az - viewangle * (360.0 / 4294967296.0)) * (M_PI / 180.0), 2.0 * M_PI);
+
+    if (fabs(delta) >= 85.0 * M_PI / 180.0)
+    {
+        return 0;
+    }
+    *sx = fr->cx - fr->f * tan(delta);
+    *sy = fr->cy - fr->f * tan(el * M_PI / 180.0) / cos(delta);
+    return 1;
+}
+
+static void body_tables_clock(const frame_t *fr)
+{
+    const pov_bodies_t *b = &s_bodies;
+    double sx, sy, r;
+    int x;
+
+    s_body = 0;
+    s_moon_on = 0;
+    if (b->sun_el > -SUN_RADIUS && project_body(fr, b->sun_az, b->sun_el, &sx, &sy))
+    {
+        s_body = 1;
+        r = fr->f * tan(SUN_RADIUS * M_PI / 180.0);
+        for (x = 0; x < viewwidth; x++)
+        {
+            disc_rows(sx, sy, r, x, &s_b0[x], &s_b1[x]);
+            s_k0[x] = 1;
+            s_k1[x] = 0;
+        }
+    }
+    if (b->moon_el > -MOON_RADIUS && b->moon_lit > 0.004 && project_body(fr, b->moon_az, b->moon_el, &s_moon_sx, &s_moon_sy))
+    {
+        // the direction on the picture from the moon to the sun (right, up): the position angle at the moon in the horizon's frame
+        const double dth = (b->sun_az - b->moon_az) * (M_PI / 180.0), es = b->sun_el * (M_PI / 180.0), em = b->moon_el * (M_PI / 180.0);
+        double rx = -sin(dth) * cos(es), up = cos(em) * sin(es) - sin(em) * cos(es) * cos(dth), len;
+
+        len = sqrt(rx * rx + up * up);
+        s_moon_dx = len > 1e-9 ? rx / len : 0.0;
+        s_moon_dy = len > 1e-9 ? up / len : 1.0;
+        s_moon_sin_i = sin(b->moon_phase * M_PI / 180.0);
+        s_moon_cos_i = cos(b->moon_phase * M_PI / 180.0);
+        s_moon_r = fr->f * tan(MOON_RADIUS * M_PI / 180.0);
+        s_moon_on = 1;
+        for (x = 0; x < viewwidth; x++)
+        {
+            disc_rows(s_moon_sx, s_moon_sy, s_moon_r, x, &s_m0[x], &s_m1[x]);
+        }
+    }
+}
+
 static void body_tables(const frame_t *fr)
 {
     double el, az, radius, delta, sx, sy, r, ccx, ccy, cr;
     int x, kind;
 
+    if (s_bodies.on)
+    {
+        body_tables_clock(fr);
+        return;
+    }
+    s_moon_on = 0;
     body_place(s_minute, &kind, &el, &az, &radius);
     delta = remainder((az - viewangle * (360.0 / 4294967296.0)) * (M_PI / 180.0), 2.0 * M_PI);
     s_body = (fabs(delta) < 85.0 * M_PI / 180.0) ? kind : 0;
@@ -722,7 +850,7 @@ void POV_SkyBegin(void)
 
     frame_setup(&s_fr);
     s_frame_ok = 1;
-    s_stars_on = stars_at(s_minute);
+    s_stars_on = stars_at(POV_SkyMinute());
     for (x = 0; x < viewwidth; x++)
     {
         double u = ((x + 0.5) - s_fr.cx) / s_fr.f;
@@ -751,6 +879,18 @@ static void base_column(int x, int yl, int yh, byte *dest)
         if (s_body && y >= s_b0[x] && y <= s_b1[x] && !(y >= s_k0[x] && y <= s_k1[x]))
         {
             col = s_body == 1 ? s_i_sun : s_i_moon;
+        }
+        if (s_moon_on && y >= s_m0[x] && y <= s_m1[x])
+        {
+            // a point of the disc: the part towards the sun is lit. The sphere's normal there is (u, v, depth); the sun stands at the
+            // phase angle from the viewer in the plane of the bright direction
+            const double u = ((x + 0.5) - s_moon_sx) / s_moon_r, v = -((y + 0.5) - s_moon_sy) / s_moon_r;
+            const double depth = sqrt(fmax(0.0, 1.0 - u * u - v * v)), s = u * s_moon_dx + v * s_moon_dy;
+
+            if (s * s_moon_sin_i + depth * s_moon_cos_i > 0.0)
+            {
+                col = s_i_moon;
+            }
         }
         *dest = col;
     }

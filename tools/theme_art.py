@@ -89,6 +89,13 @@ TW: dict[int, tuple[int, int, int]] = {b: (TWIN_FIRST + 3 * i, TWIN_FIRST + 3 * 
                                        for i, (b, _o) in enumerate(BASES)}
 TWIN_SET = {t for trio in TW.values() for t in trio}
 assert max(TWIN_SET) < 127
+
+# ---- shadows (cos20 #1039, doomgeneric/pov_shadow.c): the ground in shadow at the four steps of haze (none, 1..3). The palette is full
+# (the bunk's field has 36..39, 155 and 252..255), so the four indices are twins that no picture uses: the three of the pale ground tint
+# (it has no lines) and the core twin of the top of a cell. They keep their place in TW (every table over TW stays as it was) and are
+# excluded where a twin is a line (the palette's navy, POVINK, the classes); tests.test_shadow holds that no picture draws them.
+I_SHADOW = (TW[I_GROUND_LIGHT][0], TW[I_GROUND_LIGHT][1], TW[I_GROUND_LIGHT][2], TW[I_ROLE["cell"]["t0"]][0])
+SHADOW_RESERVED = frozenset(I_SHADOW)
 KIND = {"c": 0, "w": 1, "f": 2}
 WIDTH = {"c": 2, "w": 4, "f": 1}          # texels of a stroke
 

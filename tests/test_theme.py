@@ -135,7 +135,8 @@ class Generator(unittest.TestCase):
             for twin in (core, wide, fine):
                 self.assertEqual(cm[twin], twin)                              # near: a line
                 self.assertEqual(bare(cm[31 * 256 + twin]), bare(base))           # far: the surface
-                self.assertEqual(pal[twin], make_theme.NAVY)
+                if twin not in art.SHADOW_RESERVED:             # four twins that no picture draws are the ground in shadow (#1039)
+                    self.assertEqual(pal[twin], make_theme.NAVY)
             rows = {k: [r for r in range(32) if cm[r * 256 + t] == t] for k, t in (("core", core), ("wide", wide), ("fine", fine))}
             for k, r in rows.items():
                 self.assertEqual(r, list(range(len(r))), (base, k))           # one distance, no window
@@ -249,7 +250,8 @@ class Generator(unittest.TestCase):
             self.assertNotEqual(cls[ids["x0"]], cls[ids["y0"]])
         for base, trio in art.TW.items():
             for twin in trio:
-                self.assertEqual((cls[twin], rank[twin]), (cls[base], rank[base]))
+                if twin not in art.SHADOW_RESERVED:
+                    self.assertEqual((cls[twin], rank[twin]), (cls[base], rank[base]))
         self.assertEqual({cls[i] for i in (art.I_GROUND, art.I_GROUND_SHADE, art.I_GROUND_LIGHT)}, {art.I_GROUND})
 
 

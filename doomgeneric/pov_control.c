@@ -50,6 +50,8 @@
 #include "z_zone.h"
 
 #include "pov_control.h"
+#include "pov_astro.h"
+#include "pov_shadow.h"
 #include "pov_sky.h"
 
 extern int numflats;        // r_data.c: the picture number numflats is the hole
@@ -391,6 +393,10 @@ void POV_ControlSummary(FILE *out)
     }
     s_summary_done = 1;
     fprintf(out, "control: lines=%lu rejected=%lu\n", s_lines, s_rejected);
+    if (POV_ShadowRebuilds() > 0)
+    {
+        fprintf(out, "shadow: maps=%d\n", POV_ShadowRebuilds());      // how many times the map of the cells was built (COSMERGON.md)
+    }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -2027,7 +2033,8 @@ static void commit(void)
 // ---------------------------------------------------------------------------------------
 // Parser: one line -> one validated command. Nothing is applied before the whole line is valid.
 // ---------------------------------------------------------------------------------------
-typedef enum { OP_CELL, OP_ROW, OP_THING, OP_GONE, OP_SHOT, OP_HIT, OP_CAM, OP_LIGHT, OP_NEXT, OP_SIZE, OP_ORIGIN, OP_DAYTIME, OP_CLOUDS, OP_WORLD, OP_CUBE, OP_NOCUBE, OP_SHAFT, OP_BELOW_ROW, OP_BELOW_CELL, OP_BELOW_THING, OP_BELOW_GONE, OP_BELOW_CLEAR, OP_HUD, OP_HUD_ROWS, OP_HUD_COLOURS, OP_PLAGUE, OP_FLARE, OP_COMET, OP_QUIT } op_t;
+#define POVC_MAX_CLOCK 4102444800.0       // the year 2100
+typedef enum { OP_CELL, OP_ROW, OP_THING, OP_GONE, OP_SHOT, OP_HIT, OP_CAM, OP_LIGHT, OP_NEXT, OP_SIZE, OP_ORIGIN, OP_DAYTIME, OP_CLOCK, OP_PLACE, OP_SHADOWS, OP_CLOUDS, OP_WORLD, OP_CUBE, OP_NOCUBE, OP_SHAFT, OP_BELOW_ROW, OP_BELOW_CELL, OP_BELOW_THING, OP_BELOW_GONE, OP_BELOW_CLEAR, OP_HUD, OP_HUD_ROWS, OP_HUD_COLOURS, OP_PLAGUE, OP_FLARE, OP_COMET, OP_QUIT } op_t;
 
 typedef struct
 {
@@ -2722,6 +2729,47 @@ static const char *parse_line(const unsigned char *line, size_t len, command_t *
         c->op = OP_DAYTIME;
         return parse_int(tok[1], 0, 1439, &c->a) ? NULL : "daytime must be an integer 0..1439 (minutes since midnight)";
     }
+    if (strcmp(tok[0], "clock") == 0)
+    {
+        double v;
+
+        if (ntok != 2)
+        {
+            return "clock needs <unix_utc_seconds>";
+        }
+        c->op = OP_CLOCK;
+        // parse_int takes at most 9 characters: a time in seconds has 10 (a double holds it exactly)
+        if (!parse_double(tok[1], &v) || v != floor(v) || v < 0.0 || v > POVC_MAX_CLOCK || strpbrk(tok[1], ".eE") != NULL)
+        {
+            return "clock must be an integer 0..4102444800 (seconds since 1970-01-01 UTC)";
+        }
+        c->x = v;
+        return NULL;
+    }
+    if (strcmp(tok[0], "place") == 0)
+    {
+        if (ntok != 3)
+        {
+            return "place needs <latitude> <longitude>";
+        }
+        c->op = OP_PLACE;
+        if (!parse_double(tok[1], &c->x) || !parse_double(tok[2], &c->y) || c->x < -90.0 || c->x > 90.0 || c->y < -180.0 || c->y > 180.0)
+        {
+            return "place must be a latitude -90..90 and a longitude -180..180 (degrees, decimal; north and east positive)";
+        }
+        return NULL;
+    }
+#ifndef POV_NO_SHADOWS
+    if (strcmp(tok[0], "shadows") == 0)
+    {
+        if (ntok != 2)
+        {
+            return "shadows needs 0 or 1";
+        }
+        c->op = OP_SHADOWS;
+        return parse_int(tok[1], 0, 1, &c->a) ? NULL : "shadows must be 0 or 1";
+    }
+#endif
     if (strcmp(tok[0], "world") == 0)
     {
         return parse_world(tok, ntok, c);
@@ -3045,13 +3093,17 @@ static void flare_overlay(void)
     }
     if (flare_art())
     {
-        const double diff = (double)(int32_t)(to_bam(POV_SUN_AZIMUTH) - viewangle) * 360.0 / 4294967296.0;
+        // with a clock the eruption's sun is THE sun (where the astronomy puts it); under the horizon there is none: only the tint
+        const pov_bodies_t *bodies = POV_SkyBodies();
+        const double sun_az = bodies->on ? bodies->sun_az : POV_SUN_AZIMUTH;
+        const double sun_el = bodies->on ? bodies->sun_el : POV_SUN_ELEVATION;
+        const double diff = (double)(int32_t)(to_bam(sun_az) - viewangle) * 360.0 / 4294967296.0;
 
-        if (fabs(diff) < 80.0 && s_flare_level >= 2)
+        if (fabs(diff) < 80.0 && s_flare_level >= 2 && sun_el > 0.0)
         {
             const double rad = diff * M_PI / 180.0;
             const int cx = centerx - (int)(tan(rad) * proj);
-            const int cy = centery - (int)(tan(POV_SUN_ELEVATION * M_PI / 180.0) / cos(rad) * proj);
+            const int cy = centery - (int)(tan(sun_el * M_PI / 180.0) / cos(rad) * proj);
             const double width = 2.0 * tan(POV_SUN_SIZE_DEG * M_PI / 360.0) * proj;
             const double grow = 0.55 + 0.45 * s_flare_cur / 1000.0;
 
@@ -3330,12 +3382,44 @@ static void effects_update(void)
     s_drawn_step_effects = s_step;
 }
 
+// The shadow's own colours (the theme's four indices for the ground in shadow) are those of the sun's shadow in the palette; by moonlight the
+// shadow is weaker: the colour is mixed back towards the lit ground by the moon's lit share (at most POV_MOON_SHADOW of the sun's).
+#define POV_MOON_SHADOW 0.6
+static void shadow_palette(unsigned char *pal)
+{
+    int sh[4], gr[4], i, c;
+    const pov_bodies_t *b = POV_SkyBodies();
+
+    if (!b->on || !POV_ShadowEnabled() || !POV_ShadowPaletteIndices(sh, gr) || b->sun_el >= POV_SH_WALL_EL)
+    {
+        return;
+    }
+    if (b->moon_el < POV_SH_WALL_EL || b->moon_lit <= 0.05)
+    {
+        return;
+    }
+    for (i = 0; i < 4; i++)
+    {
+        for (c = 0; c < 3; c++)
+        {
+            const double k = POV_MOON_SHADOW * b->moon_lit;
+
+            pal[3 * sh[i] + c] = (unsigned char)(pal[3 * gr[i] + c] * (1.0 - k) + pal[3 * sh[i] + c] * k + 0.5);
+        }
+    }
+}
+
 // The colours of the time of day (a theme with a sky): set the palette again.
 static void sky_palette(void)
 {
     unsigned char pal[768];
 
+    if (!POV_SkyActive())
+    {
+        return;
+    }
     POV_SkyPalette(POV_SkyMinute(), pal);
+    shadow_palette(pal);
     pal_set(pal);
 }
 
@@ -3467,6 +3551,21 @@ static void apply(const command_t *c)
             sky_palette();
             s_dirty = 1;
         }
+        break;
+    case OP_CLOCK:
+        POV_SkySetClock(c->x);
+        sky_palette();
+        s_dirty = 1;
+        break;
+    case OP_PLACE:
+        POV_SkySetPlace(c->x, c->y);
+        sky_palette();
+        s_dirty = 1;
+        break;
+    case OP_SHADOWS:                        // (the line is only parsed in a build with shadows)
+        POV_ShadowSetEnabled(c->a);
+        sky_palette();
+        s_dirty = 1;
         break;
     case OP_CLOUDS:
         if (POV_SkyActive())
@@ -4364,6 +4463,7 @@ static void init_world(void)
     door_variants();
     fog_init();
     POV_SkyLoad();
+    POV_ShadowLoad();
     // Whatever pattern the map was generated with: start with everything empty.
     for (i = 0; i < POVC_CELLS; i++)
     {
@@ -4872,6 +4972,63 @@ static int field_update(void)
 
 static unsigned long s_drawn_step = 0;   // the clock at the last frame
 
+#ifndef POV_NO_SHADOWS
+// The bodies that throw a shadow, per kind of thing: radius of the shadow's foot and height of the figure (units; COSMERGON.md, "Own figures",
+// "Sizes": marauder 2.0 m, monster 3.25 m, bird 1.27 m, corpse 13 points, loot 19, bomb 26, mega_bomb 34, mine 15). The radius is the half width of
+// the figure's silhouette on the ground, not the body's: marauder 1.5 m wide, monster 3.0 m from the side, bird 3.0 m of wing span (a capsule of
+// the body's own radius, 19 and 29, made a blade of 4 points on the floor at grazing view).
+static const struct { int radius, height; } s_thing_body[] = {
+    { 24, 64 }, { 10, 19 }, { 46, 104 }, { 38, 41 }, { 28, 13 }, { 14, 26 }, { 19, 34 }, { 20, 15 },
+};
+
+// The shadows of this picture (the viewer's level only): the heights of the cells, then every thing as a cylinder.
+static void shadow_prepare(void)
+{
+    static pov_sh_cell_t cells[POVC_CELLS];
+    int c, id;
+
+    if (!POV_ShadowEnabled() || !POV_SkyBodies()->on)
+    {
+        return;
+    }
+    for (c = 0; c < POVC_CELLS; c++)
+    {
+        const int fl = (int)(sectors[c].floorheight >> FRACBITS);
+        const int covered = sectors[c].ceilingheight < POV_CEIL_SKY * FRACUNIT;
+
+        cells[c].floor = (short)fl;
+        cells[c].covered = (unsigned char)covered;
+        cells[c].top = (short)(covered && fl < POV_H_RING ? POV_H_RING : fl);     // a roof stands as high as the rim
+    }
+    POV_ShadowBegin(cells);
+    if (!pov_shadow_on)
+    {
+        return;
+    }
+    for (id = 0; id < POVC_MAX_THINGS; id++)
+    {
+        const pov_thing_t *t = &s_things[id];
+        const sector_t *sec;
+        double zb;
+
+        if (!t->used || !t->linked)
+        {
+            continue;
+        }
+        sec = t->mo.subsector->sector;
+        zb = (double)(t->mo.z - sec->floorheight) / FRACUNIT;
+        if (zb < 0.0 || s_kind_of[sec - sectors] == K_HOLE)
+        {
+            continue;
+        }
+        POV_ShadowThing((double)t->mo.x / FRACUNIT, (double)t->mo.y / FRACUNIT, s_thing_body[t->kind].radius, zb,
+                        zb + s_thing_body[t->kind].height, (int)(sec->floorheight >> FRACBITS));
+    }
+}
+#else
+#define shadow_prepare() ((void)0)
+#endif
+
 static void render_frame(void)
 {
     if (s_live)
@@ -4935,7 +5092,9 @@ static void render_frame(void)
         pov_veil_hits = 0;
         pov_veil = s_veil;
     }
+    shadow_prepare();
     R_RenderPlayerView(&players[consoleplayer]);
+    POV_ShadowEnd();
     pov_veil = NULL;
     pov_over_on = 0;
     if (pov_hole_hits > 0)

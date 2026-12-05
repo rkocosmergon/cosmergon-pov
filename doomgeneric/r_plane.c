@@ -21,6 +21,7 @@
 //
 
 
+#include "pov_shadow.h"   // cosmergon-pov
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -186,6 +187,15 @@ R_MapPlane
     ds_y = y;
     ds_x1 = x1;
     ds_x2 = x2;
+
+#ifndef POV_NO_SHADOWS
+    // cosmergon-pov: a floor in view takes the cast shadows (pov_shadow.c); it calls spanfunc for the lit and the dark runs
+    if (pov_shadow_plane)
+    {
+	POV_ShadowSpan ();
+	return;
+    }
+#endif
 
     // high or low detail
     spanfunc ();	
@@ -477,6 +487,10 @@ void R_DrawPlanes (void)
 	ds_source = W_CacheLumpNum(lumpnum, PU_STATIC);
 	}
 	
+	// cosmergon-pov: only a floor that lies under the eye (a roof does not take a shadow)
+#ifndef POV_NO_SHADOWS
+	pov_shadow_plane = pov_shadow_on && !pov_hole_plane && pl->height < viewz;
+#endif
 	planeheight = abs(pl->height-viewz);
 	light = (pl->lightlevel >> LIGHTSEGSHIFT)+extralight;
 

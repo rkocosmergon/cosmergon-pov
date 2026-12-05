@@ -23,6 +23,7 @@ assets/freedoom/COPYING.txt
 capabilities
 capabilities-nofight
 capabilities-noeffects
+capabilities-noshadows
 capabilities-nofall
 capabilities-nohud
 # font (TTF is fetched by scripts/download-jetbrainsmono.sh; only the generated table is checked in)

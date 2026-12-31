@@ -113,19 +113,19 @@ class Gate(unittest.TestCase):
 
     def test_the_word_file_and_its_build(self):
         words = tc.read_text(os.path.join(ROOT, "doomgeneric", "pov_capabilities.txt")).split()
-        for word in ("plague", "flare", "comet"):
+        for word in ("plague", "flare", "comet", "blast"):
             self.assertIn(word, words)
         beside = os.path.join(ROOT, "doomgeneric", "capabilities-noeffects")
         self.assertTrue(os.path.exists(beside), "make -f Makefile.headless NO_EFFECTS=1")
-        self.assertEqual(tc.read_text(beside).split(), [w for w in words if w not in ("plague", "flare", "comet")])
+        self.assertEqual(tc.read_text(beside).split(), [w for w in words if w not in ("plague", "flare", "comet", "blast")])
 
-    def test_the_build_without_them_ignores_all_three(self):
+    def test_the_build_without_them_ignores_all_of_them(self):
         self.assertTrue(os.path.exists(BIN_NO), "make -f Makefile.headless NO_EFFECTS=1")
-        scene = CAM + BLOCKS
-        lines = "plague 28 22 3\nflare 1000\ncomet c1 40 27 8 31 25 0 6000\n"
+        scene = CAM + BLOCKS + "thing 3 bomb 27.5 24.5 0\n"
+        lines = "plague 28 22 3\nflare 1000\ncomet c1 40 27 8 31 25 0 6000\nblast 27.5 24.5 5\nthrow 3 25 26 5000\n"
         old, _e = run(scene + "next 120\n", binary=BIN_NO)
         got, err = run(scene + lines + "next 120\n", binary=BIN_NO)
-        self.assertEqual(rejected(err), 3, err)
+        self.assertEqual(rejected(err), 5, err)
         self.assertEqual(got[-1], old[-1])
         self.assertEqual(old[-1], run(scene + "next 120\n")[0][-1], "nothing sent: the build with the effects draws the old picture")
 

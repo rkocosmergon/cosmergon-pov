@@ -821,7 +821,7 @@ def build_theme(name: str, fog: float | None = None, clouds=None) -> list[tuple[
     lumps.append(("F_SKY1", bytes([SKY_FIRST]) * 4096))
     lumps.append(("F_END", b""))
     sprites = figures.sprite_lumps()          # the figures of the thing kinds: the theme's sprite range replaces the IWAD's
-    lumps += sprites[:-1] + effect_sprites() + sprites[-1:]
+    lumps += sprites[:-1] + effect_sprites() + blast_sprites() + sprites[-1:]
     lumps += effect_pictures()
     return lumps
 
@@ -838,6 +838,55 @@ def effect_sprites() -> list[tuple[str, bytes]]:
         grid, left, top = figures.read_template(os.path.join(EFFECTS_DIR, "comet-%s.png" % name))
         out.append(("%s%s0" % (COMET_SPRITE, chr(ord("A") + i)), figures.patch_lump(grid, left, top)))
     return out
+
+
+BLAST_SPRITE = "BEXP"      # what the explosion and the collapse add (cos20 #1254): the chunks, the dust, the stages of dissolving
+# The two chunks, about 14 x 12 units: k the dark outline, a the lit tone of the role (wall, tower), b its shaded one.
+CHUNKS = (("....kkkkk.....", "..kkaaaaakk...", ".kaaaaaaaaak..", "kaaaaaaaaaaak.", "kaaaaaaaaabbk.", "kbaaaaaaabbbbk",
+           "kbbaaaabbbbbbk", ".kbbbbbbbbbbbk", ".kbbbbbbbbbbk.", "..kbbbbbbbkk..", "...kkbbbkk....", ".....kkk......"),
+          ("......kkk.....", "....kkaaak....", "...kaaaaaakk..", "..kaaaaaaaaak.", ".kaaaaaaaaaaak", ".kbaaaaaaaabbk",
+           "kbbbaaaaabbbk.", "kbbbbbbbbbbbk.", "kbbbbbbbbbkk..", ".kkbbbbbkk....", "...kkbbk......", ".....kk......."))
+
+
+def _outlined(grid):
+    """The filled points of `grid`, the outer ring of them in the outline colour."""
+    h, w = len(grid), len(grid[0])
+    def empty(x, y):
+        return x < 0 or y < 0 or x >= w or y >= h or grid[y][x] is None
+    return [[None if v is None else art.I_OUTLINE if empty(x - 1, y) or empty(x + 1, y) or empty(x, y - 1) or empty(x, y + 1) else v
+             for x, v in enumerate(row)] for y, row in enumerate(grid)]
+
+
+def _dust(name: str, sx: float, sy: float):
+    """A comet's light smoke, made smaller and flatter and painted in the tones of the ground."""
+    grid, left, top = figures.read_template(os.path.join(EFFECTS_DIR, "comet-%s.png" % name))
+    w, h = int(len(grid[0]) * sx), int(len(grid) * sy)
+    small = [[grid[int((y + 0.5) / sy)][int((x + 0.5) / sx)] for x in range(w)] for y in range(h)]
+    main = max((v for row in small for v in row if v), key=[v for row in small for v in row if v].count)
+    # (the lines inside the smoke go: small, they read as a face; only the outer ring is drawn)
+    tones = [[None if v is None else art.I_GROUND_SHADE if v == main or v == art.I_OUTLINE else art.I_BORDER for v in row]
+             for row in small]
+    return _outlined(tones), int(left * sx), int(top * sy)
+
+
+def _thinned(picture, step: int):
+    """A stage of dissolving: every second point stays (step 1, a checkerboard) or every fourth (step 2)."""
+    grid, left, top = picture
+    keep = (lambda x, y: (x + y) % 2 == 0) if step == 1 else (lambda x, y: x % 2 == 0 and y % 2 == 0)
+    return [[v if keep(x, y) else None for x, v in enumerate(row)] for y, row in enumerate(grid)], left, top
+
+
+def blast_sprites() -> list[tuple[str, bytes]]:
+    """The sprite BEXP A..L: two chunks of a wall, dust small, dust large; the large dust, the dark and the light smoke each half and
+    a quarter; two chunks of a tower."""
+    def chunks(role):
+        colours = {".": None, "k": art.I_OUTLINE, "a": I_ROLE[role]["t0"], "b": I_ROLE[role]["y0"]}
+        return [([[colours[c] for c in row] for row in chunk], 7, 6) for chunk in CHUNKS]
+    large = _dust("smoke_hell_l", 0.66, 0.5)
+    dark, light = (figures.read_template(os.path.join(EFFECTS_DIR, "comet-smoke_%s_l.png" % n)) for n in ("dunkel", "hell"))
+    pictures = chunks("wall") + [_dust("smoke_hell_s", 0.7, 0.55), large]
+    pictures += [_thinned(p, step) for p in (large, dark, light) for step in (1, 2)] + chunks("tower")
+    return [("%s%s0" % (BLAST_SPRITE, chr(ord("A") + i)), figures.patch_lump(*p)) for i, p in enumerate(pictures)]
 
 
 def effect_pictures() -> list[tuple[str, bytes]]:

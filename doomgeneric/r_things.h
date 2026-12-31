@@ -31,10 +31,17 @@
 #define POV_MAX_SHOTS		8
 #define POV_TRACE_SEGMENTS	12
 #define POV_TRACE_WIDTH		5	// points across a trace (odd: the line and two on each side)
+// The effects (COSMERGON.md, "Effects"): each comet, explosion and puff of a collapse is one vissprite.
+#define POV_COMETS		4
+#define POV_COMET_PIECES	8
+#define POV_BLASTS		4
+#define POV_BLAST_PIECES	20	// per explosion
+#define POV_DUST_PIECES		40	// of all walls and towers that come down at once
 #ifdef POV_UPSTREAM_LIMITS
 #define MAXVISSPRITES  	128
 #else
-#define MAXVISSPRITES  	(256 + POV_MAX_SHOTS * (1 + POV_TRACE_SEGMENTS))
+#define MAXVISSPRITES  	(256 + POV_MAX_SHOTS * (1 + POV_TRACE_SEGMENTS) \
+			 + POV_COMETS * POV_COMET_PIECES + POV_BLASTS * POV_BLAST_PIECES + POV_DUST_PIECES)
 #endif
 
 // cosmergon-pov: the overlay sprites of a shot (r_things.c)

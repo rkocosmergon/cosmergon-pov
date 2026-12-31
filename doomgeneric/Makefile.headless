@@ -63,8 +63,8 @@ OUTPUT:=$(OUTPUT)-nohud
 CAPS:=$(CAPS)-nohud
 endif
 
-# make -f Makefile.headless NO_EFFECTS=1 builds a program without the plague, the flare and the comet (`plague`, `flare` and `comet` lines are
-# unknown lines; the three words are not in its capabilities; own build directory and binary).
+# make -f Makefile.headless NO_EFFECTS=1 builds a program without the plague, the flare, the comet and the explosions (`plague`, `flare`, `comet`,
+# `blast` and `throw` are unknown lines; their words are not in its capabilities; own build directory and binary).
 ifeq ($(NO_EFFECTS),1)
 CFLAGS+=-DPOV_NO_EFFECTS
 OBJDIR:=$(OBJDIR)-noeffects
@@ -158,7 +158,7 @@ print:
 
 capabilities-noeffects: pov_capabilities.txt
 	@echo [Writing $@]
-	$(VB)grep -v -e '^plague$$' -e '^flare$$' -e '^comet$$' pov_capabilities.txt > $@
+	$(VB)grep -v -e '^plague$$' -e '^flare$$' -e '^comet$$' -e '^blast$$' pov_capabilities.txt > $@
 
 capabilities-noshadows: pov_capabilities.txt
 	@echo [Writing $@]

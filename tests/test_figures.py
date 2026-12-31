@@ -36,12 +36,15 @@ SCALE = 320 / 384
 # sprite's light does, the ground and the sky are not for a figure)
 # the comet (cos20 #923): the sun disc's white, the band's gold and the grey ramp of the smoke, besides the roles
 EFFECT_ALLOWED = {art.I_SKY["sun"], art.I_BAND["x"]} | set(art.I_NAVYF)
+# the explosion's own pictures (cos20 #1254) also take the tones of the ground for the dust
+BLAST_ALLOWED = set(art.I_NAVYF) | {art.I_GROUND_SHADE, art.I_BORDER}
 ALLOWED = {art.I_OUTLINE} | {art.I_ROLE[r][k] for r in art.ROLES for k in ("t0", "t1", "y0", "y1")}
 EXPECTED_NAMES = sorted(["TROO%s%d" % (letter, n) for letter in "ABCDEFGHIJKLMN" for n in range(1, 9)] + ["BOSS%s%d" % (letter, n) for letter in "ABCDEFGHIJKL" for n in range(1, 9)]
                         + ["HEAD%s%d" % (letter, n) for letter in "ABCDE" for n in range(1, 9)] + ["POL5A0", "BPAKA0"]
                         + ["PUFFA0", "PUFFB0", "PUFFC0"]
                         + ["BAR1A0", "FCANA0", "SMITA0"]      # the deployables: bomb, mega bomb, mine, one look from every side
-                        + ["MISL%s0" % letter for letter in "ABCDEFGH"])      # the comet (cos20 #923)
+                        + ["MISL%s0" % letter for letter in "ABCDEFGH"]      # the comet (cos20 #923)
+                        + ["BEXP%s0" % letter for letter in "ABCDEFGHIJKL"])     # chunks, dust, dissolving smoke (cos20 #1254)
 
 
 def setUpModule():
@@ -292,10 +295,10 @@ class Lumps(unittest.TestCase):
                 checked += 1
                 width, height, _left, top, columns = parse_patch(data)
                 small = name.startswith("PUFF")        # the flash and the point of a shot: 2 x 2 and 1 x 1 units
-                self.assertTrue(small or name.startswith("MISL") or (8 <= width <= (160 if name.startswith("BOSS") else 128) and 8 <= height <= 128), name)    # the monster on four legs is up to 4.4 m wide
+                self.assertTrue(small or name.startswith(("MISL", "BEXP")) or (8 <= width <= (160 if name.startswith("BOSS") else 128) and 8 <= height <= 128), name)    # the monster on four legs is up to 4.4 m wide
                 self.assertEqual(len(columns), width)
                 values = {v for posts in columns for _f, run in posts for v in run}
-                self.assertLessEqual(values, ALLOWED | (EFFECT_ALLOWED if name.startswith("MISL") else set()), name)
+                self.assertLessEqual(values, ALLOWED | (EFFECT_ALLOWED if name.startswith("MISL") else BLAST_ALLOWED if name.startswith("BEXP") else set()), name)
                 self.assertTrue(any(posts for posts in columns))
                 self.assertGreater(top, -1 if name == "PUFFC0" else 0)
         self.assertEqual(checked, len(EXPECTED_NAMES))

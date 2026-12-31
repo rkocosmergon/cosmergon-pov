@@ -320,6 +320,8 @@ typedef struct
     long          die_t0;               // (signed: a running animation taken over can start before step 0) the step of the first picture of the dying (or the rising)
     angle_t       die_angle;            // the way it faced when it fell
     fixed_t       shown_z;
+    unsigned long fly_t0, fly_len;      // `throw`: the flight's first step and its length in steps (0: it lies or stands)
+    fixed_t       fly_x, fly_y, fly_z;  // where the flight starts
     mobj_t        mo;
 } pov_thing_t;
 
@@ -1037,13 +1039,13 @@ static void moving_remove(int cell)
 }
 
 // Ends the travel of a cell where it stands: the floor is at its target; a cell that sank to nothing
-// now looks empty.
+// now looks empty, a wall or a tower that came down like its rubble.
 static void rise_finish(int cell)
 {
     s_floor[cell] = s_rise_to[cell];
     sector_apply(cell);
     moving_remove(cell);
-    if (s_kind_of[cell] == K_EMPTY || s_kind_of[cell] == K_HOLE)
+    if (s_look_of[cell] != s_kind_of[cell])
     {
         set_look(cell, s_kind_of[cell]);
     }
@@ -1087,10 +1089,16 @@ static void snap_open(void)
     s_snap_started = 0;
 }
 
+// The walls and towers that begin to come down, for the dust of the next picture (dust_update): 1 a wall, 2 a tower.
+// s_dust_hold: another field is shown (`world`), what changes until the next picture is not a collapse.
+static unsigned char s_fall_new[POVC_CELLS];
+static int s_fall_new_n = 0;
+static int s_dust_hold = 0;
+
 // Brings a cell to the kind and floor it should have (eff_kind, want_height). A cell whose height changes travels from the
 // height it has now to the new one; one that already has both, or any cell in the snap (`immediate`), changes nothing
 // on the way. A rising cell wears the look of its new kind from the first step; a cell that sinks to nothing
-// keeps its look until it is down; a change between two raised kinds takes the new look at once and the
+// and a wall or a tower that comes down keep their look until they are down; any other change between two raised kinds takes the new look at once and the
 // height travels; a change between kinds of one height (cell and own) is at once. The ceiling of a recess is at once.
 static void settle(int cell, int immediate)
 {
@@ -1098,7 +1106,7 @@ static void settle(int cell, int immediate)
     const fixed_t target = want_height(cell, kind);
     const fixed_t now = s_floor[cell];
     long long dist;
-    int steps, was_hole;
+    int steps, was_hole, falls;
 
     if (immediate || s_rise_steps == 0)
     {
@@ -1114,6 +1122,12 @@ static void settle(int cell, int immediate)
         return;
     }
     was_hole = s_kind_of[cell] == K_HOLE;
+    falls = (s_kind_of[cell] == K_WALL && kind == K_RUBBLE) || (s_kind_of[cell] == K_TOWER && kind == K_TOWER_DOWN);
+    if (POV_EFFECTS_ON && !s_dust_hold && falls)
+    {
+        s_fall_new_n += s_fall_new[cell] == 0;
+        s_fall_new[cell] = kind == K_RUBBLE ? 1 : 2;
+    }
     s_kind_of[cell] = (unsigned char)kind;
     s_tgt[cell] = target;
     sector_apply(cell);
@@ -1140,10 +1154,10 @@ static void settle(int cell, int immediate)
         s_moving_at[cell] = (short)s_moving_n;
         s_moving[s_moving_n++] = (short)cell;
     }
-    if ((kind != K_EMPTY && kind != K_HOLE) || (s_edge_depth > 0 && (kind == K_HOLE || was_hole)))
+    if ((kind != K_EMPTY && kind != K_HOLE && !falls) || (s_edge_depth > 0 && (kind == K_HOLE || was_hole)))
     {
         // a hole that comes or goes has the look of its new kind (and its break and rim) from the first step, the floor travels
-        // the depth of the pit meanwhile; a cell that sinks to nothing keeps its look until it is down
+        // the depth of the pit meanwhile; a cell that sinks to nothing, or falls to rubble, keeps its look until it is down
         set_look(cell, kind);
     }
     s_dirty = 1;
@@ -1881,6 +1895,10 @@ static void thing_place(int id, int kind, fixed_t x, fixed_t y, angle_t angle, i
             t->moved_step = s_step;
         }
     }
+    if (!t->used)
+    {
+        t->fly_len = 0;                     // `gone` ended a flight; a new line for a thing in flight only moves its end
+    }
     t->moved_x = x;
     t->moved_y = y;
     t->seed = (unsigned)id;
@@ -1936,6 +1954,10 @@ static int things_changed(void)
         const pov_thing_t *t = &s_things[i];
         int look, lift;
 
+        if (t->used && t->fly_len != 0)
+        {
+            return 1;
+        }
         if (t->used && t->die_dir != 0)
         {
             thing_look(t, s_step, &look, &lift);
@@ -2024,6 +2046,39 @@ static int platform_set(const sector_t *under)
     return 1;
 }
 
+#define POV_THROW_HAND 44     // units over the floor where a flight starts
+#define POV_THROW_ARC  64     // units the middle of the flight lies over the straight line
+#define POV_THROW_NEAR 96     // units: nearer to the camera than this it is not drawn (the thrower's own view: it starts in the eye)
+
+static void thing_move(pov_thing_t *t, fixed_t x, fixed_t y)
+{
+    P_UnsetThingPosition(&t->mo);
+    t->mo.x = x;
+    t->mo.y = y;
+    P_SetThingPosition(&t->mo);
+}
+
+// A thing in flight (`throw`): commit() has put it where it will lie, z and all; this takes it back along the way. When the
+// time is over it stays there.
+static void throw_apply(pov_thing_t *t)
+{
+    const long age = (long)(s_step - t->fly_t0);
+    const double k = age < 0 ? 0.0 : (double)age / (double)t->fly_len;
+
+    if (k >= 1.0)
+    {
+        t->fly_len = 0;
+        return;
+    }
+    thing_move(t, t->fly_x + (fixed_t)(((double)t->moved_x - t->fly_x) * k), t->fly_y + (fixed_t)(((double)t->moved_y - t->fly_y) * k));
+    t->mo.z = t->fly_z + (fixed_t)(((double)t->mo.z - t->fly_z) * k + 4.0 * POV_THROW_ARC * FRACUNIT * k * (1.0 - k));
+    {
+        const mobj_t *cam = players[consoleplayer].mo;
+
+        t->mo.pov_sub = hypot((t->mo.x - cam->x) / 65536.0, (t->mo.y - cam->y) / 65536.0) < POV_THROW_NEAR ? 2 : 0;
+    }
+}
+
 // Floors may have changed since a thing was placed: z follows the floor of its cell; the eye
 // follows the floor of the cell the camera stands in.
 static void commit(void)
@@ -2045,6 +2100,10 @@ static void commit(void)
         {
             int look, lift;
 
+            if (t->fly_len != 0)
+            {
+                thing_move(t, t->moved_x, t->moved_y);
+            }
             thing_look(t, s_step, &look, &lift);
             t->shown_look = look;
             t->shown_lift = lift;
@@ -2068,6 +2127,10 @@ static void commit(void)
                 // the feet under the floor: in a hole the thing is drawn under the rim's line of sight, elsewhere the floor hides it
                 t->mo.pov_sub = above >= 0 ? 0 : s_kind_of[t->mo.subsector->sector - sectors] == K_HOLE ? 1 : 2;
             }
+            if (t->fly_len != 0)
+            {
+                throw_apply(t);
+            }
         }
     }
     p->mo->z = rides ? s_floor[under - sectors] : body_floor(under);
@@ -2087,7 +2150,7 @@ static void commit(void)
 // Parser: one line -> one validated command. Nothing is applied before the whole line is valid.
 // ---------------------------------------------------------------------------------------
 #define POVC_MAX_CLOCK 4102444800.0       // the year 2100
-typedef enum { OP_CELL, OP_ROW, OP_THING, OP_GONE, OP_SHOT, OP_HIT, OP_CAM, OP_LIGHT, OP_NEXT, OP_SIZE, OP_ORIGIN, OP_DAYTIME, OP_CLOCK, OP_PLACE, OP_SHADOWS, OP_CLOUDS, OP_WORLD, OP_CUBE, OP_NOCUBE, OP_SHAFT, OP_BELOW_ROW, OP_BELOW_CELL, OP_BELOW_THING, OP_BELOW_GONE, OP_BELOW_CLEAR, OP_HUD, OP_HUD_ROWS, OP_HUD_COLOURS, OP_PLAGUE, OP_FLARE, OP_COMET, OP_QUIT } op_t;
+typedef enum { OP_CELL, OP_ROW, OP_THING, OP_GONE, OP_SHOT, OP_HIT, OP_CAM, OP_LIGHT, OP_NEXT, OP_SIZE, OP_ORIGIN, OP_DAYTIME, OP_CLOCK, OP_PLACE, OP_SHADOWS, OP_CLOUDS, OP_WORLD, OP_CUBE, OP_NOCUBE, OP_SHAFT, OP_BELOW_ROW, OP_BELOW_CELL, OP_BELOW_THING, OP_BELOW_GONE, OP_BELOW_CLEAR, OP_HUD, OP_HUD_ROWS, OP_HUD_COLOURS, OP_PLAGUE, OP_FLARE, OP_COMET, OP_BLAST, OP_THROW, OP_QUIT } op_t;
 
 typedef struct
 {
@@ -2888,6 +2951,40 @@ static const char *parse_line(const unsigned char *line, size_t len, command_t *
         c->op = OP_FLARE;
         return parse_int(tok[1], 0, 1000, &c->a) ? NULL : "flare strength must be an integer 0..1000";
     }
+    if (POV_EFFECTS_ON && strcmp(tok[0], "blast") == 0)
+    {
+        if (ntok != 4)
+        {
+            return "blast needs <x> <y> <strength>";
+        }
+        c->op = OP_BLAST;
+        if ((err = parse_pos(tok[1], &c->x)) != NULL || (err = parse_pos(tok[2], &c->y)) != NULL)
+        {
+            return err;
+        }
+        return parse_int(tok[3], 1, 9, &c->a) ? NULL : "blast strength must be an integer 1..9";
+    }
+    if (POV_EFFECTS_ON && strcmp(tok[0], "throw") == 0)
+    {
+        if (ntok != 5)
+        {
+            return "throw needs <id> <x0> <y0> <ms>";
+        }
+        c->op = OP_THROW;
+        if (!parse_int(tok[1], 0, POVC_MAX_THINGS - 1, &c->a))
+        {
+            return "id must be an integer 0..255";
+        }
+        if (!s_things[c->a].used)
+        {
+            return "throw: no such thing";
+        }
+        if ((err = parse_pos(tok[2], &c->x)) != NULL || (err = parse_pos(tok[3], &c->y)) != NULL)
+        {
+            return err;
+        }
+        return parse_int(tok[4], 100, 5000, &c->b) ? NULL : "throw time must be an integer 100..5000 (ms)";
+    }
     if (POV_EFFECTS_ON && strcmp(tok[0], "comet") == 0)
     {
         static const long lo[7] = { -100000, -100000, -1000, -100000, -100000, -1000, 1 };
@@ -3195,8 +3292,6 @@ static void flare_overlay(void)
 // flown along the line from (x0, y0, z0) to (x1, y1, z1) in `ms`; squares as in `cell` (the centre of the square), z in storeys over the camera's
 // level. The trail is six more sprites behind the head along the line. When the head reaches z = 0 (the level of the camera's floor) it
 // is the impact: the head and the trail are gone and the flash is shown for POV_COMET_FLASH steps. The hole is the `cell` lines'.
-#define POV_COMETS        4
-#define POV_COMET_PIECES  8
 #define POV_COMET_FLASH   14
 #define POV_COMET_FLASH_NEAR 640        // units: nearer than this the flash would fill the picture, it is not shown
 typedef struct
@@ -3391,7 +3486,428 @@ static void comet_update(void)
     }
 }
 
-// Is a picture due because of the flare or a comet (live mode)?
+// The explosion (`blast <x> <y> <n>`) and the dust of a collapse (no line: settle notes the walls and towers that begin to come
+// down). Both are things of their own, linked every picture, cut by walls like any sprite: the theme's MISL (flash, fire, dark
+// smoke) and BEXP (chunks, dust, the stages of dissolving). All times are steps (35 a second), all directions come from the place.
+#define POV_BLAST_STEPS       57
+#define POV_BLAST_FLASH       3
+#define POV_BLAST_FLASH_NEAR  256     // units: nearer than this the flash is not shown
+#define POV_BLAST_FLASH_GAP   12      // steps from one flash to the next: under three a second (WCAG 2.3.1)
+#define POV_BLAST_FIRE        16
+#define POV_BLAST_FIRE_NEAR   96
+#define POV_PUFF_NEAR         64      // smoke, dust and chunks: nearer than this one would cover the picture
+#define POV_BLAST_CLOSE       192     // an explosion or a collapse nearer than this shows the small pictures only
+#define POV_WALL_DUST_STEPS   34
+#define POV_TOWER_DUST_STEPS  50
+#define POV_WALL_DUST_PIECES  1
+#define POV_TOWER_DUST_PIECES 8       // per cell of the tower: a puff on each open side (four at most), a cloud on top, three chunks
+enum { FX_FIRE_L = 1, FX_FIRE_S = 2, FX_PALE_L = 3, FX_PALE_S = 4, FX_SMOKE_L = 5, FX_SMOKE_S = 6, FX_FLASH = 7 };     // MISL
+enum { BX_CHUNK = 0, BX_DUST_S = 2, BX_DUST_L, BX_DUST_HALF, BX_DUST_QUARTER, BX_SMOKE_HALF, BX_SMOKE_QUARTER, BX_PALE_HALF,
+       BX_PALE_QUARTER, BX_CHUNK_TOWER, BX_FRAMES = BX_CHUNK_TOWER + 2 };                                             // BEXP
+
+typedef struct
+{
+    int    linked;
+    mobj_t mo;
+} fx_piece_t;
+
+typedef struct
+{
+    int           used, flash, n;
+    unsigned long start, order;
+    double        x, y;                 // units
+    int           wx, wy;               // the same place in the world, units: the directions of its pieces come from it
+    fx_piece_t    piece[POV_BLAST_PIECES];
+} blast_t;
+
+typedef struct
+{
+    int           cell;                 // -1 free
+    int           tower;
+    unsigned long start;
+} fall_t;
+
+static blast_t s_blasts[POV_BLASTS];
+static unsigned long s_blast_order = 0, s_flash_start = 0;
+static fall_t s_falls[POV_DUST_PIECES];         // each has at least one piece
+static fx_piece_t s_dust[POV_DUST_PIECES];
+static int s_falls_n = 0;
+
+static int blast_art(void)
+{
+    return s_theme_on && sprites[SPR_MISL].numframes > FX_FLASH && sprites[SPR_BEXP].numframes >= BX_FRAMES;
+}
+
+static void fx_unlink(fx_piece_t *piece, int n)
+{
+    int i;
+
+    for (i = 0; i < n; i++)
+    {
+        if (piece[i].linked)
+        {
+            P_UnsetThingPosition(&piece[i].mo);
+            piece[i].linked = 0;
+        }
+    }
+}
+
+// The distance of a point on the ground from the camera, units.
+static double fx_distance(double x, double y)
+{
+    const mobj_t *cam = players[consoleplayer].mo;
+
+    return hypot(x - cam->x / 65536.0, y - cam->y / 65536.0);
+}
+
+static double fx_floor(double x, double y)
+{
+    return body_floor(R_PointInSubsector((fixed_t)(x * 65536.0), (fixed_t)(y * 65536.0))->sector) / 65536.0;
+}
+
+// The next piece of `piece`: at (x, y), `z` units over the floor there; nothing if the camera is nearer than `near_` or all are taken.
+static void fx_place(fx_piece_t *piece, int *used, int max, spritenum_t sprite, int frame, double x, double y, double z, double near_)
+{
+    mobj_t *mo;
+
+    if (*used >= max || fx_distance(x, y) < near_)
+    {
+        return;
+    }
+    mo = &piece[*used].mo;
+    memset(mo, 0, sizeof(*mo));
+    mo->x = (fixed_t)floor(x * 65536.0 + 0.5);
+    mo->y = (fixed_t)floor(y * 65536.0 + 0.5);
+    mo->z = (fixed_t)floor((fx_floor(x, y) + z) * 65536.0 + 0.5);
+    mo->sprite = sprite;
+    mo->frame = frame;
+    mo->flags = MF_NOBLOCKMAP;
+    P_SetThingPosition(mo);
+    piece[*used].linked = 1;
+    (*used)++;
+}
+
+static unsigned fx_hash(int wx, int wy, unsigned salt)
+{
+    return cell_hash(wx, wy, salt) >> 8;
+}
+
+static void blast_set(double x, double y, int n)
+{
+    blast_t *b = &s_blasts[0];
+    int i;
+
+    if (!blast_art())
+    {
+        return;
+    }
+    for (i = 1; i < POV_BLASTS; i++)        // a free one, else the oldest
+    {
+        if (b->used && (!s_blasts[i].used || s_blasts[i].order < b->order))
+        {
+            b = &s_blasts[i];
+        }
+    }
+    fx_unlink(b->piece, POV_BLAST_PIECES);
+    b->used = 1;
+    b->n = n;
+    b->x = x;
+    b->y = y;
+    b->wx = (int)floor(x - POV_ORIGIN) + s_origin_x * POV_CELL_SIZE;
+    b->wy = (int)floor(y - POV_ORIGIN) + s_origin_y * POV_CELL_SIZE;
+    b->start = fight_now();
+    b->order = ++s_blast_order;
+    b->flash = s_blast_order == 1 || b->start - s_flash_start >= POV_BLAST_FLASH_GAP;
+    if (b->flash)
+    {
+        s_flash_start = b->start;
+    }
+    s_dirty = 1;
+}
+
+static void blast_draw(blast_t *b, long age)
+{
+    const mobj_t *cam = players[consoleplayer].mo;
+    const double turn = (double)(fx_hash(b->wx, b->wy, 4001u) % 360) * M_PI / 180.0;
+    const double cx = cos(turn), cy = sin(turn);
+    const int clouds = b->n >= 4 ? 6 : 4, chunks = b->n >= 4 ? 6 : 4, smokes = b->n >= 4 ? 2 : 1;
+    const int close = fx_distance(b->x, b->y) < POV_BLAST_CLOSE;
+    int used = 0, i;
+
+#define BLAST_PIECE(sprite, frame, x, y, z, near_) fx_place(b->piece, &used, POV_BLAST_PIECES, sprite, frame, x, y, z, near_)
+    if (age < POV_BLAST_FLASH && b->flash && fx_distance(b->x, b->y) >= POV_BLAST_FLASH_NEAR)
+    {
+        // a little behind the fire, so that the rays show around it
+        const double dx = b->x - cam->x / 65536.0, dy = b->y - cam->y / 65536.0, len = hypot(dx, dy);
+
+        BLAST_PIECE(SPR_MISL, FF_FULLBRIGHT | FX_FLASH, b->x + 8.0 * dx / len, b->y + 8.0 * dy / len, 70.0, 0.0);
+    }
+    if (age < POV_BLAST_FIRE)
+    {
+        const double z = 20.0 + 60.0 * (double)age / (POV_BLAST_FIRE - 1);
+        const int frame = FF_FULLBRIGHT | (close || age < 4 || age >= 11 ? FX_FIRE_S : FX_FIRE_L);
+
+        BLAST_PIECE(SPR_MISL, frame, b->x, b->y, z, POV_BLAST_FIRE_NEAR);
+        if (b->n >= 2)
+        {
+            BLAST_PIECE(SPR_MISL, frame, b->x + 50.0 * cx, b->y + 50.0 * cy, z * 0.6 + 10.0, POV_BLAST_FIRE_NEAR);
+            BLAST_PIECE(SPR_MISL, frame, b->x - 50.0 * cx, b->y - 50.0 * cy, z * 0.8 + 30.0, POV_BLAST_FIRE_NEAR);
+        }
+    }
+    for (i = 0; i < smokes; i++)            // the dark smoke: small, large, then it dissolves
+    {
+        const long t = age - 8 - 4 * i;
+
+        if (t >= 0 && t < (close ? 30 : 43))     // close: the small puff, gone before it would dissolve
+        {
+            const double off = 60.0 * i;
+            const spritenum_t sprite = t < 30 ? SPR_MISL : SPR_BEXP;
+            const int frame = t < 8 || close ? FX_SMOKE_S : t < 30 ? FX_SMOKE_L : t < 37 ? BX_SMOKE_HALF : BX_SMOKE_QUARTER;
+
+            BLAST_PIECE(sprite, frame, b->x - off * cy, b->y + off * cx, 40.0 + 110.0 * (double)t / 42.0, POV_PUFF_NEAR);
+        }
+    }
+    if (age >= 4)                           // the dust along the ground: fast outward at first, then slow
+    {
+        const double k = (double)(age - 4) / (POV_BLAST_STEPS - 5);
+        const double r = 30.0 + 100.0 * (1.0 - (1.0 - k) * (1.0 - k));
+        const int frame = age < 12 || close ? BX_DUST_S : age < 36 ? BX_DUST_L : age < 47 ? BX_DUST_HALF : BX_DUST_QUARTER;
+
+        for (i = 0; i < clouds && (!close || age < 47); i++)
+        {
+            const double a = turn + M_PI / 4.0 + 2.0 * M_PI * i / clouds;
+
+            BLAST_PIECE(SPR_BEXP, frame, b->x + r * cos(a), b->y + r * sin(a), (age < 12 ? 18.0 : 30.0) + 10.0 * k, POV_PUFF_NEAR);
+        }
+    }
+    for (i = 0; i < chunks; i++)            // thrown outward in an arc, gone when they touch the ground
+    {
+        const unsigned h = fx_hash(b->wx, b->wy, 4100u + (unsigned)i);
+        const long flight = 24 + (long)(h % 8);
+
+        if (age < flight)
+        {
+            const double k = (double)age / (double)flight;
+            const double r = k * (100.0 + (double)((h >> 3) % 81)), high = 60.0 + (double)((h >> 10) % 51);
+            const double a = turn + 2.0 * M_PI * i / chunks + (double)((h >> 6) % 30) * M_PI / 180.0;
+
+            BLAST_PIECE(SPR_BEXP, BX_CHUNK + (i & 1), b->x + r * cos(a), b->y + r * sin(a), 6.0 + 4.0 * high * k * (1.0 - k), POV_PUFF_NEAR);
+        }
+    }
+#undef BLAST_PIECE
+}
+
+// Takes the walls and towers noted since the last picture; when their pieces do not all fit, every second cell of them.
+static void dust_take(void)
+{
+    int c, i, live = 0, need = 0, seen = 0, stride;
+
+    for (i = 0; i < s_falls_n; i++)
+    {
+        live += s_falls[i].tower ? POV_TOWER_DUST_PIECES : POV_WALL_DUST_PIECES;
+    }
+    for (c = 0; c < POVC_CELLS; c++)
+    {
+        need += s_fall_new[c] == 0 ? 0 : s_fall_new[c] == 2 ? POV_TOWER_DUST_PIECES : POV_WALL_DUST_PIECES;
+    }
+    stride = live + need > POV_DUST_PIECES ? 2 : 1;
+    for (c = 0; c < POVC_CELLS; c++)
+    {
+        const int pieces = s_fall_new[c] == 2 ? POV_TOWER_DUST_PIECES : POV_WALL_DUST_PIECES;
+
+        if (s_fall_new[c] != 0 && seen++ % stride == 0 && live + pieces <= POV_DUST_PIECES && blast_art())
+        {
+            s_falls[s_falls_n].cell = c;
+            s_falls[s_falls_n].tower = s_fall_new[c] == 2;
+            s_falls[s_falls_n].start = s_step;
+            s_falls_n++;
+            live += pieces;
+        }
+        s_fall_new[c] = 0;
+    }
+    s_fall_new_n = 0;
+}
+
+// Is the cell (window coordinates) part of a tower that has come down?
+static int tower_down_at(int cx, int cy)
+{
+    return cx >= 0 && cx < POVC_GRID && cy >= 0 && cy < POVC_GRID && s_kind_of[cy * POVC_GRID + cx] == K_TOWER_DOWN;
+}
+
+// The dust of one cell at `age` steps. 0: it is over.
+static int dust_draw(const fall_t *f, long age, int *used)
+{
+    static const signed char side[4][2] = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } };
+    const mobj_t *cam = players[consoleplayer].mo;
+    const int cx = f->cell % POVC_GRID, cy = f->cell / POVC_GRID;
+    const int wx = (cx + s_origin_x) * POV_CELL_SIZE, wy = (cy + s_origin_y) * POV_CELL_SIZE;
+    const double x = POV_ORIGIN + (cx + 0.5) * POV_CELL_SIZE, y = POV_ORIGIN + (cy + 0.5) * POV_CELL_SIZE;
+    const long steps = f->tower ? POV_TOWER_DUST_STEPS : POV_WALL_DUST_STEPS;
+    const long t = age - (long)(fx_hash(wx, wy, 4200u) % (f->tower ? 4 : 6));     // the cells of a wall do not start as one
+    const double k = (double)t / (double)steps;
+    const int close = fx_distance(x, y) < POV_BLAST_CLOSE;
+    const int stage = k < 0.18 || close ? 0 : k < 0.62 ? 1 : k < 0.8 ? 2 : 3;       // small, large, half, a quarter
+    double mx = 0.0, my = 0.0;          // from the middle of this cell to the middle of its tower, cells
+    int i, dx, dy, n = 0;
+
+#define DUST_PIECE(sprite, frame, x, y, z) fx_place(s_dust, used, POV_DUST_PIECES, sprite, frame, x, y, z, POV_PUFF_NEAR)
+    if (!f->tower)
+    {
+        // one puff at the foot of the side towards the camera, just outside the cell
+        const double vx = cam->x / 65536.0 - x, vy = cam->y / 65536.0 - y;
+        const double m = fmax(1.0, fmax(fabs(vx), fabs(vy))), ux = vx / m, uy = vy / m;
+        const double out = 82.0 + 24.0 * k, along = (double)(fx_hash(wx, wy, 4201u) % 41) - 20.0;
+
+        if (t >= 0 && t < steps)
+        {
+            DUST_PIECE(SPR_BEXP, BX_DUST_S + stage, x + ux * out - uy * along, y + uy * out + ux * along, 22.0 + 26.0 * k);
+        }
+        return t < steps;
+    }
+    // a tower is several cells: they come down as one, outward from its middle
+    for (dy = -1; dy <= 1; dy++)
+    {
+        for (dx = -1; dx <= 1; dx++)
+        {
+            if (tower_down_at(cx + dx, cy + dy))
+            {
+                mx += dx;
+                my += dy;
+                n++;
+            }
+        }
+    }
+    if (n == 0)
+    {
+        return 0;                       // it stands again
+    }
+    if (t >= 0 && t < steps)
+    {
+        static const int pale[4] = { FX_PALE_S, FX_PALE_L, BX_PALE_HALF, BX_PALE_QUARTER };
+        const double out = 80.0 + 50.0 * (1.0 - (1.0 - k) * (1.0 - k));
+
+        DUST_PIECE(stage < 2 ? SPR_MISL : SPR_BEXP, pale[stage], x, y, 24.0 + 40.0 * k);       // on the top, sinking with it
+        for (i = 0; i < 4; i++)
+        {
+            if (!tower_down_at(cx + side[i][0], cy + side[i][1]))
+            {
+                DUST_PIECE(SPR_BEXP, BX_DUST_S + stage, x + side[i][0] * out, y + side[i][1] * out, 26.0 + 30.0 * k);
+            }
+        }
+    }
+    for (i = 0; i < 3; i++)                 // chunks from the top
+    {
+        const unsigned h = fx_hash(wx, wy, 4300u + (unsigned)i);
+        const long fall = 20 + (long)(h % 9), c = age - (long)((h >> 5) % 16);
+
+        if (c >= 0 && c < fall)
+        {
+            const double p = (double)c / (double)fall, r = 96.0 + 80.0 * p;
+            const double a = (n > 1 ? atan2(-my, -mx) : 2.0 * M_PI * i / 3.0) + ((double)((h >> 9) % 80) - 40.0) * M_PI / 180.0;
+
+            DUST_PIECE(SPR_BEXP, BX_CHUNK_TOWER + (i & 1), x + r * cos(a), y + r * sin(a), 6.0 + (POV_H_TOWER - 6.0) * (1.0 - p * p));
+        }
+    }
+#undef DUST_PIECE
+    return age < POV_TOWER_DUST_STEPS + 4;
+}
+
+static void blast_update(void)
+{
+    int k, i, used = 0, kept = 0;
+
+    for (k = 0; k < POV_BLASTS; k++)
+    {
+        blast_t *b = &s_blasts[k];
+
+        if (!b->used)
+        {
+            continue;
+        }
+        fx_unlink(b->piece, POV_BLAST_PIECES);
+        if ((long)(s_step - b->start) >= POV_BLAST_STEPS)
+        {
+            b->used = 0;
+        }
+        else if ((long)(s_step - b->start) >= 0)
+        {
+            blast_draw(b, (long)(s_step - b->start));
+        }
+    }
+    fx_unlink(s_dust, POV_DUST_PIECES);
+    if (s_fall_new_n > 0)
+    {
+        dust_take();
+    }
+    for (i = 0; i < s_falls_n; i++)
+    {
+        if (dust_draw(&s_falls[i], (long)(s_step - s_falls[i].start), &used))
+        {
+            s_falls[kept++] = s_falls[i];
+        }
+    }
+    s_falls_n = kept;
+    s_dust_hold = 0;
+}
+
+// The window is cut out anew (`origin`), by so many cells: what explodes, falls or flies keeps its place in the world.
+// What lies outside now is over.
+static void blast_shift(int dx, int dy)
+{
+    const double end = POV_ORIGIN + (double)POVC_GRID * POV_CELL_SIZE;
+    int k, kept = 0;
+
+    if (s_fall_new_n > 0)
+    {
+        dust_take();                    // noted by the lines before, in the old window
+    }
+    for (k = 0; k < POV_BLASTS; k++)
+    {
+        blast_t *b = &s_blasts[k];
+
+        b->x += dx * (double)POV_CELL_SIZE;
+        b->y += dy * (double)POV_CELL_SIZE;
+        if (b->used && (b->x < POV_ORIGIN || b->x >= end || b->y < POV_ORIGIN || b->y >= end))
+        {
+            fx_unlink(b->piece, POV_BLAST_PIECES);
+            b->used = 0;
+        }
+    }
+    for (k = 0; k < s_falls_n; k++)
+    {
+        const int cx = s_falls[k].cell % POVC_GRID + dx, cy = s_falls[k].cell / POVC_GRID + dy;
+
+        if (cx >= 0 && cx < POVC_GRID && cy >= 0 && cy < POVC_GRID)
+        {
+            s_falls[kept] = s_falls[k];
+            s_falls[kept++].cell = cy * POVC_GRID + cx;
+        }
+    }
+    s_falls_n = kept;
+    for (k = 0; k < POVC_MAX_THINGS; k++)
+    {
+        s_things[k].fly_x += dx * POV_CELL_SIZE * FRACUNIT;
+        s_things[k].fly_y += dy * POV_CELL_SIZE * FRACUNIT;
+    }
+}
+
+// Another field is shown: what explodes or falls was somewhere else.
+static void blast_clear(void)
+{
+    int k;
+
+    for (k = 0; k < POV_BLASTS; k++)
+    {
+        fx_unlink(s_blasts[k].piece, POV_BLAST_PIECES);
+        s_blasts[k].used = 0;
+    }
+    fx_unlink(s_dust, POV_DUST_PIECES);
+    s_falls_n = 0;
+    memset(s_fall_new, 0, sizeof(s_fall_new));
+    s_fall_new_n = 0;
+}
+
+// Is a picture due because of the flare, a comet, an explosion or dust (live mode)?
 static int effects_changed(void)
 {
     int k;
@@ -3406,6 +3922,17 @@ static int effects_changed(void)
         {
             return 1;
         }
+    }
+    for (k = 0; k < POV_BLASTS; k++)
+    {
+        if (s_blasts[k].used)
+        {
+            return 1;
+        }
+    }
+    if (s_falls_n > 0 || s_fall_new_n > 0)
+    {
+        return 1;
     }
     return s_plague_n > 0 && (int)(s_step / POV_PLAGUE_BEAT) != (int)(s_drawn_step_effects / POV_PLAGUE_BEAT);
 }
@@ -3432,6 +3959,7 @@ static void effects_update(void)
         }
     }
     comet_update();
+    blast_update();
     s_drawn_step_effects = s_step;
 }
 
@@ -3571,6 +4099,13 @@ static void apply(const command_t *c)
         POV_ControlRequestSize(c->a, c->b);
         break;
     case OP_ORIGIN:
+        if (POV_EFFECTS_ON)
+        {
+            const int dx = s_origin_x - c->a, dy = s_origin_y - c->b;
+
+            // (a field without a rim comes round at its side: such a jump leaves the window)
+            blast_shift(abs(dx) < POVC_GRID ? dx : POVC_GRID, abs(dy) < POVC_GRID ? dy : POVC_GRID);
+        }
         s_origin_x = c->a;
         s_origin_y = c->b;
         if (POV_SkyActive())
@@ -3651,6 +4186,24 @@ static void apply(const command_t *c)
     case OP_COMET:
         comet_set(c);
         break;
+    case OP_BLAST:
+        blast_set((double)to_fixed_world(c->x) / FRACUNIT, (double)to_fixed_world(c->y) / FRACUNIT, c->a);
+        break;
+    case OP_THROW:
+    {
+        pov_thing_t *t = &s_things[c->a];
+
+        if (s_theme_on)
+        {
+            t->fly_x = to_fixed_world(c->x);
+            t->fly_y = to_fixed_world(c->y);
+            t->fly_z = body_floor(R_PointInSubsector(t->fly_x, t->fly_y)->sector) + POV_THROW_HAND * FRACUNIT;
+            t->fly_t0 = fight_now();
+            t->fly_len = POV_MS_STEPS((unsigned long)c->b);
+            s_dirty = 1;
+        }
+        break;
+    }
     case OP_SHAFT:
         shaft_line(c->b * POVC_GRID + c->a, c->w[0]);
         break;
@@ -3661,6 +4214,11 @@ static void apply(const command_t *c)
             // another field is shown: the camera's height there stands at once (the next `cam`)
             memcpy(s_world_at, c->w, sizeof(s_world_at));
             s_cam_hold = 1;
+            if (POV_EFFECTS_ON)
+            {
+                blast_clear();
+                s_dust_hold = 1;
+            }
         }
         for (i = 0; i < POVC_CELLS; i++)
         {

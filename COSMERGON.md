@@ -116,7 +116,7 @@ Highwater marks of one run are printed at exit (`headless: highwater ...`).
 | `MAXOPENINGS` | r_plane.c:52, check :378 | 20480 (`SCREENWIDTH*64`) | 486400 (was 121600 for 320 wide) | a screen column is covered by at most 95 lines (47 + 47 inner + 1 border) x2 for rounding of column borders at shared vertices x2 for the top and bottom clip array copied per drawseg: 380 per column, times the widest picture `POV_MAX_W` 1280 (the bound is per column, so it scales with the width and with nothing else) | checked only at the end of the frame, after writing past the array | `I_Error` before each write (r_segs.c, `POV_NeedOpenings`) |
 | `MAXSEGS` (solidsegs) | r_bsp.c:81 | 32 | 642 (was 162) | posts are separated by at least one column: at most `POV_MAX_W/2` = 640, plus 2 sentinels | no check, wrote past the array | `I_Error` (r_bsp.c, insertion) |
 | zone memory | i_system.c:58-59 | 6 MiB | 24 MiB (9 until the themes with variants) | 6 MiB upstream plus this map's level data, which stays in the zone: 2.29 MiB (vertexes 19208, segs 516096, subsectors 36864, sectors 294912, lines 413952, sides 221184, nodes 119756, blockmap 27656 + links 18432, reject 663552, line lists 73728 bytes; struct sizes from `sizeof` in this build); a theme with variants adds 64 wall textures of 256 x 256 (a 64 KiB composite and two 34 KiB patches each, 8.5 MiB) and 52 flats of 64 KiB (3.4 MiB), purgeable but kept while in view | `Z_Malloc` ends in `I_Error` | unchanged (`I_Error`); `MIN_RAM` = `DEFAULT_RAM`, so a failed allocation says so |
-| `MAXVISSPRITES` | r_things.h:25, r_things.c:322 | 128 | 360 (`256 + POV_MAX_SHOTS * (1 + POV_TRACE_SEGMENTS)`; 256 before the fight) | one vissprite per thing in view (the control channel (P3) has at most 256 things (ids 0..255), the player is never linked into a sector), and per shot a flash and 12 pieces of a trace, 8 shots at most at a time | extra sprites dropped (quietly) | `I_Error` |
+| `MAXVISSPRITES` | r_things.h:25, r_things.c:322 | 128 | 512 (`256 + POV_MAX_SHOTS * (1 + POV_TRACE_SEGMENTS) + POV_COMETS * POV_COMET_PIECES + POV_BLASTS * POV_BLAST_PIECES + POV_DUST_PIECES`; 360 before the effects were counted, 256 before the fight) | one vissprite per thing in view (the control channel (P3) has at most 256 things (ids 0..255), the player is never linked into a sector), and per shot a flash and 12 pieces of a trace, 8 shots at most at a time; 4 comets of 8, 4 explosions of 20 and 40 pieces of collapse dust | extra sprites dropped (quietly) | `I_Error` |
 | `MAXSPECIALCROSS`, `MAXINTERCEPTS` | p_local.h:155,219 | | | no special lines, no shooting, no input | | not reachable |
 | `short` blockmap offsets | p_setup.c:84 (signed) | 32767 | | the lump has 13828 shorts; the generator refuses more than 32767 | | generator error |
 | fixed-point distance | r_main.c `SlopeDiv` (`num<<3` in 32 bits) | | | deltas must stay below 8192 units; the map is 6144 wide | | not reachable |
@@ -155,6 +155,8 @@ corner; angles in degrees, 0 = east, counter-clockwise.
 | `cell <x> <y> <kind>` | kind of one cell: `empty`, `cell`, `wall`, `tower`, `own` (capability `own`), with the capability `ring` the kinds of the field's rim `ring`, `alcove`, `shaftlo`, `shafthi` ("The field's rim"), with the capability `hole` the kind `hole` ("Holes and the levels below"), and with the capability `rubble` the kinds `rubble`, `tower_down` ("Rubble") | x, y integers 0..47 |
 | `row <y> <48 characters>` | a whole row, west to east: `.` empty, `#` cell, `=` wall, `T` tower, `O` own, and with the capability `ring` `R` ring, `K` alcove, `P` shaftlo, `Q` shafthi, with the capability `hole` `H` hole, and with the capability `rubble` `r` rubble, `u` tower_down | exactly 48 characters |
 | `thing <id> <kind> <x> <y> <angle> [<z>]` | places or moves a thing: `marauder`, `loot`, and with the capability `kinds` `monster`, `bird`, `corpse` ("Thing kinds"), with the capability `deployable` `bomb`, `mega_bomb`, `mine` ("Deployables"); with the capability `fall` a sixth number, the height of its feet over the floor ("Falling") | id 0..255; 0 <= x, y < 48; angle within +-1,000,000; z integer -2048..128 |
+| `throw <id> <x0> <y0> <ms>` | the thing flies from there to the place where it is, and lies there; capability `blast` ("Effects") | id of a thing that was placed (else rejected), x0 y0 as for `thing`, ms integer 100..5000 |
+| `blast <x> <y> <n>` | an explosion on the ground of strength n (the number of bombs); capability `blast` ("Effects") | x y as for `thing`, n integer 1..9 |
 | `gone <id>` | removes a thing (unknown id: nothing happens) | id 0..255 |
 | `shot <id> <angle>` | the thing fires along the angle (a marauder: 300 ms of its fire look, a muzzle flash and a trace; a bird: 300 ms of its attack; a monster: 300 ms of its attack, three pictures, and the trace, no flash); capability `fight` ("Walking and fighting") | id of a thing that was placed (else rejected), angle as for `thing` |
 | `hit <id>` | the thing is hit (a marauder: 250 ms of its hit look; the others show nothing new); capability `fight` | id of a thing that was placed (else rejected) |
@@ -261,6 +263,7 @@ The file `capabilities` next to the program (built by `make -f Makefile.headless
 | `plague` | `plague <x> <y> <mask>` ("Effects") |
 | `flare` | `flare <s>` ("Effects") |
 | `comet` | `comet <id> ...`, `comet <id> end` ("Effects") |
+| `blast` | `blast <x> <y> <n>`, `throw <id> <x0> <y0> <ms>` ("Effects"); the dust of a collapse needs no line but belongs to the word |
 | `hud` | `hud do <text>`, `hud on <text>`, `hud where <text>`, `hud say <text>` ("HUD"; the lines are drawn only by a program that also lists `hudtext`) |
 | `hudtext` | the same lines, drawn as readable text in true colour, and `hud rows <n>`, `hud colours <rrggbb> <rrggbb>`; `hud say` replaces the mission line for 6 s ("HUD") |
 
@@ -1209,7 +1212,9 @@ a travel longer than that would hardly ever rest between two ticks of a world.
 - **Curve:** smoothstep `3t^2 - 2t^3` in whole numbers: `from + (to - from) * k^2 (3n - 2k) / n^3` in 64 bit, rounded towards
   zero (n steps, k <= n), exact at both ends, monotone, never outside `[from, to]`. At most 1.5 times the mean speed.
 - **Look while travelling:** a rising cell wears the wall texture and top of its NEW kind from the first step (`set_look`).
-  A cell that sinks to `empty` keeps the look of its old kind until it is down, then it looks empty. Between two raised kinds of a
+  A cell that sinks to `empty` keeps the look of its old kind until it is down, then it looks empty. A wall or a tower
+  that comes down (to `rubble`, `tower_down`) keeps its look too and wears its rubble once it is down: with the heap's texture on its full
+  height it looked hollow. Between two other raised kinds of a
   different height (wall to cell, tower to cell) the new kind's look applies at once and the height travels (the simplest readable form:
   the look is that of what it becomes, the height is what moves). Kinds of one height (`cell` and `own`) change at once, no travel.
   The lower texture of a step is pegged to the higher floor (no `ML_DONTPEGBOTTOM` on any line): its top row lies on the
@@ -1522,8 +1527,8 @@ stub of the SDL2 declarations it uses and has not run).
 
 ## Effects
 
-Three lines of cos20 #923 make what the server knows visible in the first-person view. Each has its capability word (`plague`, `flare`,
-`comet`, "Capabilities"); a program built with `make -f Makefile.headless NO_EFFECTS=1` (binary `cosmergon-pov-headless-noeffects`,
+Three lines of cos20 #923 and two of cos20 #1254 (`blast`, `throw`, one word `blast`) make what the server knows visible in the
+first-person view. Each has its capability word (`plague`, `flare`, `comet`, `blast`, "Capabilities"); a program built with `make -f Makefile.headless NO_EFFECTS=1` (binary `cosmergon-pov-headless-noeffects`,
 `capabilities-noeffects`) has none of them: the lines are unknown lines (rejected, counted) and its pictures are the old ones
 (`tests/test_effects.py`, `Gate`). A line is at most ten fields now (the comet's has nine). The pictures need a theme; without one the
 lines are taken and only the flare shows (tint, no sun, no sparks).
@@ -1563,8 +1568,49 @@ head and the trail are cut by walls like any sprite. When the head reaches z = 0
 **The hole is not drawn here:** it comes from the `cell` lines, the program fakes nothing.
 
 **Tests.** `python3 -m unittest tests.test_effects`: the lines (good, 28 bad ones, a bad line changes nothing), the gate (the build without
-the words ignores all three, the file beside it lacks them), the plague (visible, removal restores the picture, the two bits, creeping
+the words ignores them all, the file beside it lacks them), the plague (visible, removal restores the picture, the two bits, creeping
 in three phases and no faster than the beat, the same lines again, kind changes, no theme), the flare (a 3 s ramp up and down and the old
 picture back byte for byte, gold, strength, the sun where the sun is and nowhere else, the pulse bound, the constants held against the
 theme, no theme), the comet (flies and comes down, the speed is the line's, the flash and under a fifth of the picture, `end`, the same
-id again, no hole of its own, no theme, five comets), the pictures in the theme. `tests/test_kinds.py` has the three probes.
+id again, no hole of its own, no theme, five comets), the pictures in the theme. `tests/test_kinds.py` has the probes.
+
+**Throw** (`throw <id> <x0> <y0> <ms>`). The thing `id` flies for `ms` from `x0 y0` to its own place and lies there. The ground plan
+is a straight line; the height is the line from 44 units over the floor at the start to the floor at the end, plus a parabola of
+64 units in the middle. A new `thing` line in flight moves the end, the clock goes on; `gone` ends it; the same line again starts over.
+Afterwards the pictures are those without the line. Its shadow is that of a thing in the air. Nearer to the camera than 96 units it
+is not drawn (seen by the thrower the flight starts in the eye).
+
+**Explosion** (`blast <x> <y> <n>`). On the ground at `x y`, at most four at a time (a fifth takes the place of the oldest). Times in
+steps (35 a second), 57 in all; directions come from the place, the same lines give the same pictures.
+
+| Steps | What |
+|---|---|
+| 0..2 | the flash (`MISL` H): not nearer than 256 units, not sooner than 12 steps after the last (under three a second, WCAG 2.3.1) |
+| 0..15 | fire, small, large, small, rising from 20 to 80 units; not nearer than 96 units; from strength 2 two more balls |
+| 8..50 | dark smoke, small, large, rising to 150, dissolving; from strength 4 a second column |
+| 4..56 | four puffs of dust (six from strength 4) along the ground, 30 to 130 units out, fast then slow, dissolving |
+| 0..31 | four chunks (six from strength 4) in an arc, gone when they touch the ground |
+
+At most 20 pieces each. Nearer than 192 units only the small pictures of fire, smoke and dust are used (the large ones would cover
+the view); smoke, dust and chunks are not drawn nearer than 64 units. Without a theme the lines are taken and nothing is drawn.
+
+**Collapse** (no line). A cell that begins to travel from `wall` to `rubble` raises a puff at its foot on the camera's side (34 steps,
+the cells start 0..5 steps apart). The cells of a tower (`tower` to `tower_down`) come down as one: a grey cloud on the top of each that
+sinks with it, a puff at each side that has no other cell of the tower (50 steps), three chunks a cell from the top, outward. At most
+40 pieces at once; when the cells that fall together need more, every second one raises dust. What falls keeps its look until it is
+down ("Rise and sink"). No dust when the window is set anew (start, `origin`), when another field is shown (`world`) or with `-pov-rise 0`.
+
+**When the window moves** (`origin`), an explosion, a flight and the dust that is on its way keep their place in the world; what then lies
+outside the window is over. Another field (`world`) ends them. Over a hole all of it stands on the ground of the level, not in the pit.
+
+**Pictures of the explosion.** The sprite `BEXP` A..L, made by `make_theme.py` without new renders: two chunks in the tones of the
+wall, the dust small and large (the comet's light smoke, smaller, flatter, in the tones of the ground), the large dust, the dark and the
+light smoke each half and a quarter (every second, every fourth point), two chunks in the tones of the tower. Flash, fire and both
+smokes are those of `MISL`.
+
+**Cost.** An explosion of strength 9 while a tower of four cells and a wall of sixteen come down, ms a picture without writing it, median of
+3 runs, against the build without the effects: 672 x 324 4.7 (4.2), 1280 x 800 19.3 (17.4).
+
+**Tests.** `python3 -m unittest tests.test_blast`: the lines, the flight (start, height, end, a new place, `gone`, the thrower's view),
+the explosion (flash, dust, the old picture, strength, three flashes a second, the near limits, five at once, over a hole, live), the
+dust of a wall and a tower and where there is none, the look of what falls, a window that moves meanwhile, a full window.

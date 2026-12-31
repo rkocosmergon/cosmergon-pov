@@ -2050,6 +2050,12 @@ static int platform_set(const sector_t *under)
 #define POV_THROW_ARC  64     // units the middle of the flight lies over the straight line
 #define POV_THROW_NEAR 96     // units: nearer to the camera than this it is not drawn (the thrower's own view: it starts in the eye)
 
+// The length of (dx, dy). Not hypot(): it asks for glibc 2.35, and the built program shall run from 2.34 on.
+static double flat_length(double dx, double dy)
+{
+    return sqrt(dx * dx + dy * dy);
+}
+
 static void thing_move(pov_thing_t *t, fixed_t x, fixed_t y)
 {
     P_UnsetThingPosition(&t->mo);
@@ -2075,7 +2081,7 @@ static void throw_apply(pov_thing_t *t)
     {
         const mobj_t *cam = players[consoleplayer].mo;
 
-        t->mo.pov_sub = hypot((t->mo.x - cam->x) / 65536.0, (t->mo.y - cam->y) / 65536.0) < POV_THROW_NEAR ? 2 : 0;
+        t->mo.pov_sub = flat_length((t->mo.x - cam->x) / 65536.0, (t->mo.y - cam->y) / 65536.0) < POV_THROW_NEAR ? 2 : 0;
     }
 }
 
@@ -3557,7 +3563,7 @@ static double fx_distance(double x, double y)
 {
     const mobj_t *cam = players[consoleplayer].mo;
 
-    return hypot(x - cam->x / 65536.0, y - cam->y / 65536.0);
+    return flat_length(x - cam->x / 65536.0, y - cam->y / 65536.0);
 }
 
 static double fx_floor(double x, double y)
@@ -3638,7 +3644,7 @@ static void blast_draw(blast_t *b, long age)
     if (age < POV_BLAST_FLASH && b->flash && fx_distance(b->x, b->y) >= POV_BLAST_FLASH_NEAR)
     {
         // a little behind the fire, so that the rays show around it
-        const double dx = b->x - cam->x / 65536.0, dy = b->y - cam->y / 65536.0, len = hypot(dx, dy);
+        const double dx = b->x - cam->x / 65536.0, dy = b->y - cam->y / 65536.0, len = flat_length(dx, dy);
 
         BLAST_PIECE(SPR_MISL, FF_FULLBRIGHT | FX_FLASH, b->x + 8.0 * dx / len, b->y + 8.0 * dy / len, 70.0, 0.0);
     }

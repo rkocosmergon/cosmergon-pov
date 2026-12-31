@@ -62,7 +62,12 @@ jobs:
           file doomgeneric/cosmergon-pov
           ldd doomgeneric/cosmergon-pov
           if ldd doomgeneric/cosmergon-pov | grep -qi sdl; then echo "FAIL: SDL is linked dynamically" >&2; exit 1; fi
-          echo "glibc asked for: $(objdump -T doomgeneric/cosmergon-pov | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1)"
+          NEWEST="$(objdump -T doomgeneric/cosmergon-pov | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1)"
+          echo "glibc asked for: ${NEWEST}"
+          # a function with a newer version (hypot, 2.35) would raise it without a word
+          if [ "$(printf '%s\n' "${NEWEST}" GLIBC_2.34 | sort -V | tail -n 1)" != GLIBC_2.34 ]; then
+            echo "FAIL: the program asks for a newer glibc than 2.34" >&2; exit 1
+          fi
           ldd --version | head -n 1
 
       - name: Proof and signature, macOS (no SDL library, ad hoc signature)

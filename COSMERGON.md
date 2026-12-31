@@ -810,6 +810,11 @@ reference `out/old/pov-before-fall`).
 
 - **The camera**: the eye stands 41 units over the feet, so z = 0 is the eye of a camera without z. The program keeps the eye at least one unit
   over the floor (the bridge changes the shown level before the eye gets under it; this is a guard outside the contract).
+- **A ride** (cos20 #1257): while the camera stands in a shaft and its height is not 0, the floor of both cells of the shaft lies at its feet
+  in every picture: the body stands on it and rides with it, and the eye may go under the floor of the level (the sill of the opening passes).
+  Leaving the shaft or height 0 puts the floor back to what the `shaft` line said. Things in the shaft ride along. The picture is the one of
+  the `shaft` line with the same height and a camera without z, byte for byte (`tests/test_ring.py`, `Ride`); the bridge uses the camera's
+  height because the floor of the `shaft` line glides by itself, 1.2 s a storey and anew at every line, and would stay behind the body.
 - **Gliding**: a new z is reached linearly 14 steps (0.4 s) after the line, from the height shown at that moment (a continuous fall stays steady, and
   the picture is never more than 0.4 s behind the last line; the floor of a shaft glides 1.2 s, smoothstep, "The field's rim"). A thing seen for the first time
   stands at its z. When a `world` line names another field (the shown level changed) the next `cam` sets the height at once.

@@ -305,6 +305,38 @@ class Recess(unittest.TestCase):
         self.assertNotEqual(up[2], down[2])
 
 
+class Ride(unittest.TestCase):
+    """The camera's height in a shaft (`cam` z; COSMERGON.md, "Falling", "A ride")."""
+
+    # (place, looks): the camera in each of the two cells, along the shaft, out into the field and to the back
+    PLACES = (("9.5 7.5", (0, 90, 135)), ("10.5 7.5", (180, 90, 270)))
+
+    def test_the_floor_rides_with_the_feet(self):
+        for height in (-60, -19, 30, 67):
+            for place, looks in self.PLACES:
+                for look in looks:
+                    with self.subTest(height=height, place=place, look=look):
+                        by_line = render(scene("shaft 9 7 %d\ncam %s %d\nnext\n" % (height, place, look)))
+                        by_feet = render(scene("cam %s %d %d\nnext 20\n" % (place, look, height)))
+                        self.assertEqual(by_line[2], by_feet[2])
+
+    def test_the_floor_is_back_when_the_ride_is_over(self):
+        ride = "cam 9.5 7.5 0 60\nnext 20\n"
+        for after in ("cam 9.5 7.5 0\nnext 20\n", "cam 10.0 11.0 270\nnext 20\n"):
+            with self.subTest(after=after):
+                self.assertEqual(render(scene(ride + after))[2], render(scene(after))[2])
+        # and it lies where the line said, not at 0
+        line = "shaft 9 7 -64\n"
+        after = "cam 10.0 11.0 270\nnext 20\n"
+        self.assertEqual(render(scene(line + ride + after))[2], render(scene(line + after))[2])
+
+    def test_the_floor_stays_under_the_ceiling(self):
+        look = "cam 10.0 11.0 270\nnext 20\n"
+        self.assertNotEqual(render(scene(look))[2], render(scene("shaft 9 7 100\n" + look))[2])
+        high = render(scene("cam 9.5 7.5 0 128\nnext 20\n"))      # over the contract: the program goes on drawing
+        self.assertEqual(len(high[2]), 3 * high[0] * high[1])
+
+
 class Faces(unittest.TestCase):
     def test_a_bunk_is_a_recess_not_a_picture(self):
         self.assertFalse(hasattr(ring_art, "alcove_face"))

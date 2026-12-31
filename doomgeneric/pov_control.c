@@ -1976,13 +1976,67 @@ static int things_changed(void)
     return shots_signature(s_step) != s_shots_shown;
 }
 
+// A ride: while the camera stands in a shaft and its line has a height (`cam` z), the floor of the shaft's two cells lies at
+// its feet in every picture, the body stands on it and rides with it (cos20 #1257). Only the sectors are set; s_floor keeps
+// what the `shaft` line said, and the floor is there again when the camera leaves the shaft or stands.
+static int s_platform[2] = { -1, -1 };
+
+static int platform_set(const sector_t *under)
+{
+    const int cell = (int)(under - sectors);
+    fixed_t floor;
+    int i;
+
+    for (i = 0; i < 2; i++)
+    {
+        if (s_platform[i] >= 0)
+        {
+            sector_apply(s_platform[i]);
+            s_platform[i] = -1;
+        }
+    }
+    if (!POV_FALL_ON || s_cam_shown == 0 || !is_shaft(s_kind_of[cell]))
+    {
+        return 0;
+    }
+    s_platform[0] = cell;
+    for (i = 0; i < 4; i++)
+    {
+        const int other = neighbour(cell, i);
+
+        if (other >= 0 && is_shaft(s_kind_of[other]) && s_kind_of[other] != s_kind_of[cell])
+        {
+            s_platform[1] = other;
+        }
+    }
+    floor = s_floor[cell] + s_cam_shown;
+    if (floor > POV_LIFT_MAX * FRACUNIT)
+    {
+        floor = POV_LIFT_MAX * FRACUNIT;        // the ceiling of a shaft stays over its floor
+    }
+    for (i = 0; i < 2; i++)
+    {
+        if (s_platform[i] >= 0)
+        {
+            sectors[s_platform[i]].floorheight = floor;
+        }
+    }
+    return 1;
+}
+
 // Floors may have changed since a thing was placed: z follows the floor of its cell; the eye
 // follows the floor of the cell the camera stands in.
 static void commit(void)
 {
-    int i;
+    int i, rides;
     player_t *p = &players[consoleplayer];
+    const sector_t *under = p->mo->subsector->sector;
 
+    if (POV_FALL_ON)
+    {
+        s_cam_shown = z_glide(s_cam_from, s_cam_to, s_cam_t0, s_step);
+    }
+    rides = platform_set(under);
     for (i = 0; i < POVC_MAX_THINGS; i++)
     {
         pov_thing_t *t = &s_things[i];
@@ -2016,13 +2070,12 @@ static void commit(void)
             }
         }
     }
-    p->mo->z = body_floor(p->mo->subsector->sector);
+    p->mo->z = rides ? s_floor[under - sectors] : body_floor(under);
     p->viewz = p->mo->z + POV_EYE * FRACUNIT;
     if (POV_FALL_ON)
     {
-        s_cam_shown = z_glide(s_cam_from, s_cam_to, s_cam_t0, s_step);
         p->viewz += s_cam_shown;
-        if (p->viewz < p->mo->z + FRACUNIT)
+        if (!rides && p->viewz < p->mo->z + FRACUNIT)
         {
             p->viewz = p->mo->z + FRACUNIT;     // outside the contract (the eye is over the floor): never under it
         }
